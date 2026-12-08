@@ -34,12 +34,12 @@ class CachepackCommand extends Command
     {
         $about = [
             'status' => 'Cachepack: shows the switch and whether the module can work',
-            'on' => 'Cachepack: switches the module on (creates var/cachepack/enabled)',
+            'on' => 'Cachepack: switches the module on, with database answers and admin pages (creates var/cachepack/enabled)',
             'off' => 'Cachepack: switches the module off and cleans what it remembered',
-            'admin-on' => 'Cachepack: also speeds up admin pages (creates var/cachepack/admin; needs cachepack:on)',
-            'admin-off' => 'Cachepack: stops touching admin pages',
-            'answers-on' => 'Cachepack: also remembers database answers of Magento\'s own tables (creates var/cachepack/answers; needs cachepack:on)',
-            'answers-off' => 'Cachepack: stops remembering database answers',
+            'admin-on' => 'Cachepack: speeds up admin pages again (the default)',
+            'admin-off' => 'Cachepack: stops touching admin pages (creates var/cachepack/admin-off)',
+            'answers-on' => 'Cachepack: remembers database answers of Magento\'s own tables again (the default; also after the self-check switched them off)',
+            'answers-off' => 'Cachepack: stops remembering database answers (creates var/cachepack/answers-off)',
         ];
         $this->setName('cachepack:' . $this->action)->setDescription($about[$this->action] ?? 'Cachepack');
     }
@@ -56,6 +56,12 @@ class CachepackCommand extends Command
                 }
                 // nothing remembered before this moment may be used (a switch file removed by hand leaves packs behind)
                 $this->pool->get(Pool::DEFAULT_FRONTEND_ID)->clean(CacheConstants::CLEANING_MODE_MATCHING_TAG, [Engine::TAG]);
+                // a person switches it on: what the self-check wrote before no longer counts
+                foreach ([Engine::TRIPPED, Engine::ANSWERS_TRIPPED, Engine::STRIKE_FILE, 'admin', 'answers'] as $old) {
+                    if (is_file($dir . '/' . $old)) {
+                        unlink($dir . '/' . $old);
+                    }
+                }
                 if (!touch($on)) {
                     $output->writeln('<error>cannot create ' . $on . '</error>');
                     return 1;
@@ -75,24 +81,41 @@ class CachepackCommand extends Command
             case 'answers-on':
             case 'answers-off':
                 [$part, $do] = explode('-', $this->action);
-                $adm = $dir . '/' . ($part === 'admin' ? Engine::ADMIN : Engine::ANSWERS);
-                if ($do === 'on') {
-                    if ((!is_dir($dir) && !mkdir($dir, 0770, true) && !is_dir($dir)) || !touch($adm)) {
-                        $output->writeln('<error>cannot create ' . $adm . '</error>');
+                $offFile = $dir . '/' . ($part === 'admin' ? Engine::ADMIN_OFF : Engine::ANSWERS_OFF);
+                if (!is_dir($dir) && !mkdir($dir, 0770, true) && !is_dir($dir)) {
+                    $output->writeln('<error>cannot create ' . $dir . '</error>');
+                    return 1;
+                }
+                // "on" also takes away what the self-check wrote for this part: a person decides to try again
+                $gone = $do === 'on' ? [$offFile] : [];
+                if ($do === 'on' && $part === 'answers') {
+                    $gone[] = $dir . '/' . Engine::ANSWERS_TRIPPED;
+                    $gone[] = $dir . '/' . Engine::STRIKE_FILE;
+                }
+                foreach ($gone as $f) {
+                    if (is_file($f) && !unlink($f)) {
+                        $output->writeln('<error>cannot remove ' . $f . '</error>');
                         return 1;
                     }
-                } elseif (is_file($adm) && !unlink($adm)) {
-                    $output->writeln('<error>cannot remove ' . $adm . '</error>');
+                }
+                if ($do === 'off' && !touch($offFile)) {
+                    $output->writeln('<error>cannot create ' . $offFile . '</error>');
                     return 1;
                 }
                 $this->pool->get(Pool::DEFAULT_FRONTEND_ID)->clean(CacheConstants::CLEANING_MODE_MATCHING_TAG, [Engine::TAG]);
-                $output->writeln('Cachepack ' . ($part === 'admin' ? 'for admin pages ' : 'database answers ') . $do . ' (' . $adm . ')'
+                $output->writeln('Cachepack ' . ($part === 'admin' ? 'for admin pages ' : 'database answers ') . $do
                     . ($do === 'on' && !is_file($on) ? '; the main switch is off, run cachepack:on' : ''));
                 return 0;
             case 'status':
-                $output->writeln('switch: ' . (is_file($on) ? 'on' : 'off') . ' (' . $on . ')');
-                $output->writeln('database answers: ' . (is_file($dir . '/' . Engine::ANSWERS) ? 'on' : 'off') . ' (' . $dir . '/' . Engine::ANSWERS . ')');
-                $output->writeln('admin pages: ' . (is_file($dir . '/' . Engine::ADMIN) ? 'on' : 'off') . ' (' . $dir . '/' . Engine::ADMIN . ')');
+                $trip = static fn(string $f): string => is_file($f) ? ' SWITCHED OFF BY THE SELF-CHECK: ' . trim((string)file_get_contents($f)) : '';
+                $output->writeln('switch: ' . (is_file($on) ? 'on' : 'off') . ' (' . $on . ')' . $trip($dir . '/' . Engine::TRIPPED));
+                $t = $trip($dir . '/' . Engine::ANSWERS_TRIPPED);
+                $output->writeln('database answers: ' . ($t !== '' ? 'off.' . $t . ' (cachepack:answers-on switches them on again)'
+                    : (is_file($dir . '/' . Engine::ANSWERS_OFF) ? 'off (cachepack:answers-on)' : 'on (cachepack:answers-off)')));
+                $output->writeln('admin pages: ' . (is_file($dir . '/' . Engine::ADMIN_OFF) ? 'off (cachepack:admin-on)' : 'on (cachepack:admin-off)'));
+                $every = is_file($dir . '/' . Engine::SELFCHECK) ? (int)file_get_contents($dir . '/' . Engine::SELFCHECK) : Engine::SELF_EVERY;
+                $output->writeln('self-check: ' . ($every > 0 ? 'one request in ' . $every : 'off') . '; strikes in the last 24 hours: '
+                    . count(array_filter(@file($dir . '/' . Engine::STRIKE_FILE, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [], static fn($l) => (int)$l > time() - Engine::STRIKE_WINDOW)));
                 $output->writeln('verify: ' . (is_file($dir . '/' . Engine::VERIFY) ? 'on' : 'off') . ' (' . $dir . '/' . Engine::VERIFY . ')');
                 $output->writeln('igbinary: ' . (extension_loaded('igbinary') ? 'loaded' : 'MISSING (pack stays passive)'));
                 // plugins need Magento's generated wrapper class: without it (a class built with "new") that part stays off

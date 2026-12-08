@@ -49,7 +49,17 @@ final class Engine
     public const MAX_TAGS = 300, MAX_ROW_TAGS = 200, MAX_CLEAN_TAGS = 100;
     public const TTL = 3600;
     public const DROP_AFTER = 3, MAX_IDS = 400, SAMPLE = 16, MIN_OBS = 4, MAX_KEYS = 800;
-    public const DIR = 'cachepack', ENABLED = 'enabled', ADMIN = 'admin', ANSWERS = 'answers', VERIFY = 'verify', LOG = 'cachepack.log';
+    public const DIR = 'cachepack', ENABLED = 'enabled', VERIFY = 'verify', LOG = 'cachepack.log';
+    /** admin pages and database answers are on with the main switch; these files switch one of them off */
+    public const ADMIN_OFF = 'admin-off', ANSWERS_OFF = 'answers-off';
+    /**
+     * Self-check. One request in SELF_EVERY (or the number in var/cachepack/selfcheck) runs in check mode: it reads the
+     * real data next to every remembered answer and serves the real data. A difference drops every pack and counts as a
+     * strike; STRIKES strikes inside STRIKE_WINDOW seconds write a file that switches the part off until a person
+     * switches it on again: database answers (ANSWERS_TRIPPED) or, for a settings difference, the whole module (TRIPPED).
+     */
+    public const SELF_EVERY = 50, STRIKES = 3, STRIKE_WINDOW = 86400;
+    public const SELFCHECK = 'selfcheck', STRIKE_FILE = 'strikes', TRIPPED = 'tripped', ANSWERS_TRIPPED = 'answers-tripped';
 
     /** 0 undecided, 1 active, 2 passive (for the rest of this PHP request) */
     public static int $state = 0;
@@ -65,6 +75,8 @@ final class Engine
     private array $post = [];
     private string $logFile = '';
     private bool $verify = false;
+    private bool $self = false, $struck = false;
+    private string $sw = '';
     // P1
     private array $raw = [], $map = [], $hit = [], $askedMissing = [], $missing = [];
     private ?array $list = null;
@@ -87,9 +99,9 @@ final class Engine
     private array $absent = [];       // parts missing at start: p3, p3g, p3c
     private array $born = [];         // unix time each pack (p2, p3, p3g, p3c) was first written: it ends TTL seconds later
     private bool $perUrl = true;      // per-URL parts only for URLs without a query string (a bounded set)
-    /** this request is an admin page and the admin switch (var/cachepack/admin) is on */
+    /** this request is an admin page and admin pages are not switched off (var/cachepack/admin-off) */
     public static bool $adm = false;
-    /** database answers are remembered and served only with their own switch (var/cachepack/answers) */
+    /** database answers are remembered and served unless switched off (var/cachepack/answers-off) or tripped by the self-check */
     private bool $answers = false;
     private ?string $want = null;     // store code asked for by cookie or parameter, as it was at the start of the request
     private $gen = false;             // clean stamp read at start
@@ -162,13 +174,15 @@ final class Engine
                 $log = $dirs->getPath(DirectoryList::LOG) . '/' . self::LOG;
                 if (!is_file($sw . self::ENABLED)) {
                     $why = 'switch';
+                } elseif (is_file($sw . self::TRIPPED)) {
+                    $why = 'tripped';
                 } elseif ($om->get(\Magento\Framework\App\State::class)->getMode() !== \Magento\Framework\App\State::MODE_PRODUCTION) {
                     $why = 'mode';       // developer and default mode rebuild code and settings on the fly: not supported, stay passive
                 } else {
                     $admin = strtolower(trim((string)$om->get(DeploymentConfig::class)->get('backend/frontName'), '/'));
                     $p = strtolower(self::requestPath());
                     $isAdmin = $admin === '' || $p === '/' . $admin || str_starts_with($p, '/' . $admin . '/');
-                    if ($isAdmin && ($admin === '' || !is_file($sw . self::ADMIN))) {
+                    if ($isAdmin && ($admin === '' || is_file($sw . self::ADMIN_OFF))) {
                         $why = 'admin';
                     } else {
                         self::$adm = $isAdmin;
@@ -181,8 +195,13 @@ final class Engine
                             if (!$e->resolve()) {
                                 $why = 'backend';
                             } else {
+                                $e->sw = $sw;
                                 $e->verify = is_file($sw . self::VERIFY);
-                                $e->answers = is_file($sw . self::ANSWERS);
+                                if (!$e->verify) {
+                                    $every = is_file($sw . self::SELFCHECK) ? (int)file_get_contents($sw . self::SELFCHECK) : self::SELF_EVERY;
+                                    $e->self = $e->verify = $every > 0 && random_int(1, $every) === 1;
+                                }
+                                $e->answers = !is_file($sw . self::ANSWERS_OFF) && !is_file($sw . self::ANSWERS_TRIPPED);
                                 self::$i = $e;
                                 self::$front = $front;
                                 self::$state = 1;
@@ -274,6 +293,42 @@ final class Engine
             self::$st['evict'][] = $part . ' ' . $what;
         }
         self::writeLog($this->logFile, $kind . ' ' . $part . ' ' . $what);
+        // P1 values are read fresh at the start of every request: a difference there is a write during this request
+        if ($kind === 'mismatch' && $this->self && !$this->struck && $part !== 'P1') {
+            $this->struck = true;
+            $this->strike($part);
+        }
+    }
+
+    /** the self-check found a remembered answer that differs from the real one */
+    private function strike(string $part): void
+    {
+        try {
+            self::typeCleaned();     // every pack goes: what is served next is learned again from real data
+            $group = $part === 'P2' ? 'all' : 'answers';
+            $now = time();
+            $keep = [];
+            $n = 1;
+            foreach (@file($this->sw . self::STRIKE_FILE, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $l) {
+                if ((int)$l > $now - self::STRIKE_WINDOW) {
+                    $keep[] = $l;
+                    $n += (int)str_ends_with($l, ' ' . $group);
+                }
+            }
+            $keep[] = $now . ' ' . $group;
+            if (@file_put_contents($this->sw . self::STRIKE_FILE, implode("\n", $keep) . "\n", LOCK_EX) === false) {
+                self::writeLog($this->logFile, 'self-check cannot write ' . self::STRIKE_FILE . ': differences are logged but nothing is switched off');
+                return;
+            }
+            if ($n >= self::STRIKES) {
+                $what = $group === 'all' ? 'the module' : 'database answers';
+                file_put_contents($this->sw . ($group === 'all' ? self::TRIPPED : self::ANSWERS_TRIPPED),
+                    gmdate('Y-m-d\TH:i:s\Z') . ' self-check: ' . $part . ' differed from the real data ' . $n . ' times in 24 hours' . "\n", LOCK_EX);
+                self::writeLog($this->logFile, 'self-check switched off ' . $what . ' after ' . $n . ' differences; see the mismatch lines above');
+            }
+        } catch (\Throwable $t) {
+            self::fail($t);
+        }
     }
 
     // ------------------------------------------------------------------ cache chain

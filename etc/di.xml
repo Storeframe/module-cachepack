@@ -1,10 +1,12 @@
 <?xml version="1.0"?>
 <!--
-  Storeframe_Cachepack: four hooks through Magento's own extension points, no core file changed.
+  Storeframe_Cachepack: hooks through Magento's own extension points. Plugins and one observer only: no class preference,
+  no core file changed.
   1. cache frontend decorator on the "default" frontend, added by an after-plugin on the frontend Factory (see the plugin
      class for why not the Factory "decorators" argument): P1 learned cache-id list + the pack's own reads and writes
-  2. DB adapter preference (MysqlFactory creates the adapter through the object manager): P3 / P3c database answers
-  3. system config type preference: P2 settings subset
+  2. around-plugin on the DB adapter's query() (MysqlFactory creates the adapter through the object manager): P3 / P3c
+     database answers, optional and off by default
+  3. around-plugin on the system config type's get(): P2 settings subset
   4. after-plugin on the cache type list: a cleaned cache type makes Cachepack forget everything
   5. after-plugin on the application state: once the area is known and is not the storefront, the engine goes passive
   6. observer on clean_cache_by_tags (etc/events.xml): packs go with the entity tags Magento announces, like Varnish pages
@@ -20,8 +22,12 @@
     <type name="Magento\Framework\App\State">
         <plugin name="storeframe_cachepack" type="Storeframe\Cachepack\Plugin\AppState"/>
     </type>
-    <preference for="Magento\Framework\DB\Adapter\Pdo\Mysql" type="Storeframe\Cachepack\DB\Adapter\Mysql"/>
-    <preference for="Magento\Config\App\Config\Type\System" type="Storeframe\Cachepack\Config\SystemType"/>
+    <type name="Magento\Framework\DB\Adapter\Pdo\Mysql">
+        <plugin name="storeframe_cachepack" type="Storeframe\Cachepack\Plugin\DbQuery"/>
+    </type>
+    <type name="Magento\Config\App\Config\Type\System">
+        <plugin name="storeframe_cachepack" type="Storeframe\Cachepack\Plugin\SystemConfig"/>
+    </type>
     <type name="Magento\Framework\Console\CommandListInterface">
         <arguments>
             <argument name="commands" xsi:type="array">

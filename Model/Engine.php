@@ -16,8 +16,7 @@ use Magento\Framework\Cache\Frontend\Decorator\TagScope;
 use Magento\Framework\Cache\FrontendInterface;
 use Storeframe\Cachepack\Cache\LowProxy;
 use Storeframe\Cachepack\Cache\PackFrontend;
-use Storeframe\Cachepack\Config\SystemType;
-use Storeframe\Cachepack\DB\Adapter\Mysql;
+use Magento\Framework\DB\Adapter\Pdo\Mysql;
 use Storeframe\Cachepack\DB\FakeStatement;
 
 /**
@@ -226,7 +225,7 @@ final class Engine
         self::$why = $why;
         self::$st['state'] = 2;
         self::$st['why'] = $why;
-        Mysql::$on = false;
+        self::$dbOn = false;
         if (self::$i !== null) {
             self::$i->raw = [];
             self::$i->map = [];
@@ -403,7 +402,7 @@ final class Engine
         self::$st['rebuild'] = (int)$gone;
         self::$st['capture'] = (int)$this->capture;
         self::$st['verify'] = (int)$this->verify;
-        Mysql::$on = $this->answers;
+        self::$dbOn = $this->answers;
         // trip 3: P1 cache values
         if ($this->list && !empty($this->list['a'])) {
             self::$st['listed'] = count($this->list['a']);
@@ -598,7 +597,8 @@ final class Engine
 
     // ------------------------------------------------------------------ P2 settings subset
 
-    public static function cfg(SystemType $sys, string $path)
+    /** @param callable $core the rest of the plugin chain and core get() */
+    public static function cfg(callable $core, string $path)
     {
         $i = self::$i;
         $found = false;
@@ -610,11 +610,11 @@ final class Engine
             }
         } catch (\Throwable $t) {
             self::fail($t);
-            return $sys->cachepackRealGet($path);
+            return $core($path);
         }
         if ($found) {
             if ($i->verify) {
-                $real = $sys->cachepackRealGet($path);
+                $real = $core($path);
                 self::$st['checked']['P2']++;
                 if ($real !== $v) {
                     $i->note('mismatch', 'P2', 'config path ' . substr($path, 0, 120));
@@ -625,7 +625,7 @@ final class Engine
             $i->served = true;
             return $v;
         }
-        $real = $sys->cachepackRealGet($path);
+        $real = $core($path);
         if (self::$state === 1 && !is_object($real)) {
             self::$st['p2_miss']++;
             $i->cfgMiss[$path] = $real;
@@ -659,16 +659,49 @@ final class Engine
                 return null;
             }
         }
-        return hash('xxh128', $a->cachepackConn() . "\0" . $sql . "\0" . serialize($bind));
+        return hash('xxh128', self::conn($a) . "\0" . $sql . "\0" . serialize($bind));
+    }
+
+    /** set by the engine only while database answers are active in this request */
+    public static bool $dbOn = false;
+    /** per connection: the rest of the plugin chain and core query(); the database it talks to; whether a query hook is set */
+    private static ?\WeakMap $real = null;
+    private static ?\WeakMap $conn = null;
+    private static ?\WeakMap $hooked = null;
+
+    /** a query hook makes _prepareQuery() call out to other code: the pack then stays out of that connection */
+    public static function queryHook(Mysql $a, $hook): void
+    {
+        self::$hooked ??= new \WeakMap();
+        self::$hooked[$a] = !empty($hook);
+    }
+
+    /** which database this connection talks to: part of every remembered answer's key */
+    private static function conn(Mysql $a): string
+    {
+        self::$conn ??= new \WeakMap();
+        if (!isset(self::$conn[$a])) {
+            $c = $a->getConfig();
+            self::$conn[$a] = (string)($c['host'] ?? '') . '/' . (string)($c['dbname'] ?? '');
+        }
+        return self::$conn[$a];
+    }
+
+    /** the unchanged path: the other plugins and core query() (multi-statement check, DDL check, _prepareQuery, retry, logger) */
+    public static function realQuery(Mysql $a, $sql, $bind)
+    {
+        return (self::$real[$a])($sql, $bind);
     }
 
     /** the adapter's query() while the pack is active */
-    public static function query(Mysql $a, $sql, $bind)
+    public static function query(Mysql $a, callable $proceed, $sql, $bind)
     {
         $i = self::$i;
-        if ($i === null || self::$state !== 1 || $a->cachepackHasQueryHook()) {
-            return $a->cachepackRealQuery($sql, $bind);
+        if ($i === null || self::$state !== 1 || (self::$hooked !== null && !empty(self::$hooked[$a] ?? false))) {
+            return $proceed($sql, $bind);
         }
+        self::$real ??= new \WeakMap();
+        self::$real[$a] = $proceed;
         // the same final statement text and bind values as core _prepareQuery() (no query hook is set, checked above)
         $s = (string)$sql;
         $b = is_array($bind) ? $bind : [$bind];
@@ -690,7 +723,7 @@ final class Engine
         if ($hit !== null) {
             return $hit;
         }
-        $result = $a->cachepackRealQuery($s, $b);
+        $result = self::realQuery($a, $s, $b);
         if (self::$state !== 1 || !$i->capture) {
             return $result;
         }
@@ -699,7 +732,7 @@ final class Engine
             return $i->dbAfter($a, $s, $b, $result, $consumed);
         } catch (\Throwable $t) {
             self::fail($t);
-            return $consumed ? $a->cachepackRealQuery($s, $b) : $result;
+            return $consumed ? self::realQuery($a, $s, $b) : $result;
         }
     }
 
@@ -811,7 +844,7 @@ final class Engine
     private static function realRows(Mysql $a, string $sql, array $bind, array &$cols): ?array
     {
         try {
-            $st = $a->cachepackRealQuery($sql, $bind);
+            $st = self::realQuery($a, $sql, $bind);
             $pdo = $st->getDriverStatement();
             $cols = [];
             for ($c = 0, $n = $pdo->columnCount(); $c < $n; $c++) {
@@ -1033,7 +1066,7 @@ final class Engine
     public static function shutdown(): void
     {
         $i = self::$i;
-        Mysql::$on = false;
+        self::$dbOn = false;
         if ($i === null || self::$state !== 1) {
             return;
         }

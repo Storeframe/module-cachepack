@@ -95,12 +95,12 @@ class CachepackCommand extends Command
                 $output->writeln('admin pages: ' . (is_file($dir . '/' . Engine::ADMIN) ? 'on' : 'off') . ' (' . $dir . '/' . Engine::ADMIN . ')');
                 $output->writeln('verify: ' . (is_file($dir . '/' . Engine::VERIFY) ? 'on' : 'off') . ' (' . $dir . '/' . Engine::VERIFY . ')');
                 $output->writeln('igbinary: ' . (extension_loaded('igbinary') ? 'loaded' : 'MISSING (pack stays passive)'));
-                // a class preference has one winner: another extension replacing the same class switches that part off silently
+                // plugins need Magento's generated wrapper class: without it (a class built with "new") that part stays off
                 $om = \Magento\Framework\App\ObjectManager::getInstance();
                 $db = $om->get(\Magento\Framework\App\ResourceConnection::class)->getConnection();
-                $output->writeln('database hook: ' . ($db instanceof \Storeframe\Cachepack\DB\Adapter\Mysql ? 'in place' : 'REPLACED by ' . get_class($db) . ' (no database answers)'));
+                $output->writeln('database hook: ' . (str_ends_with(get_class($db), '\\Interceptor') ? 'in place' : 'MISSING on ' . get_class($db) . ' (no database answers)'));
                 $cfg = $om->get(\Magento\Config\App\Config\Type\System::class);
-                $output->writeln('settings hook: ' . ($cfg instanceof \Storeframe\Cachepack\Config\SystemType ? 'in place' : 'REPLACED by ' . get_class($cfg) . ' (no settings subset, config saves not followed)'));
+                $output->writeln('settings hook: ' . (str_ends_with(get_class($cfg), '\\Interceptor') ? 'in place' : 'MISSING on ' . get_class($cfg) . ' (no settings subset, config saves not followed)'));
                 $front = $this->pool->get(Pool::DEFAULT_FRONTEND_ID);
                 $output->writeln('cache hook: ' . ($front instanceof \Storeframe\Cachepack\Cache\PackFrontend ? 'in place' : 'not outermost: ' . get_class($front)));
                 $output->writeln('log: ' . $this->dirs->getPath(DirectoryList::LOG) . '/' . Engine::LOG);

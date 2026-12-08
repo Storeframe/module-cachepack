@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace Storeframe\Cachepack\DB;
 
-use Storeframe\Cachepack\DB\Adapter\Mysql;
+use Magento\Framework\DB\Adapter\Pdo\Mysql;
 use Storeframe\Cachepack\Model\Engine;
 
 /**
@@ -36,7 +36,7 @@ final class FakeStatement extends \Magento\Framework\DB\Statement\Pdo\Mysql
     {
         if ($this->real === null) {
             Engine::fakeFallback();
-            $this->real = $this->_adapter->cachepackRealQuery($this->sqlText, $this->bindVals);
+            $this->real = Engine::realQuery($this->_adapter, $this->sqlText, $this->bindVals);
             for ($i = 0; $i < $this->pos; $i++) {
                 $this->real->fetch(\PDO::FETCH_NUM);
             }

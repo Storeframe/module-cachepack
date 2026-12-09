@@ -9,7 +9,7 @@ use Magento\Framework\Cache\FrontendInterface;
 use Storeframe\Cachepack\Model\Engine;
 
 /**
- * Cache frontend decorator around the "default" frontend (added by Plugin\CacheFrontendFactory).
+ * Cache frontend decorator around the "default" frontend (added by Cache\FrontendFactory).
  * Only the instance the frontend Pool hands out as "default" is ever active, and only while
  * the engine is active. Every other instance, and every instance while the engine is passive, forwards to the inner frontend.
  * Passive cost per call: one static int check and one identity check.

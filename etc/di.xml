@@ -1,9 +1,10 @@
 <?xml version="1.0"?>
 <!--
-  Storeframe_Cachepack: hooks through Magento's own extension points. Plugins and one observer only: no class preference,
-  no core file changed.
-  1. cache frontend decorator on the "default" frontend, added by an after-plugin on the frontend Factory (see the plugin
-     class for why not the Factory "decorators" argument): P1 learned cache-id list + the pack's own reads and writes
+  Storeframe_Cachepack: hooks through Magento's own extension points. Plugins, one observer and one constructor argument:
+  no class preference, no core file changed.
+  1. cache frontend decorator on the "default" frontend, added by the factory handed to the frontend Pool (see
+     Cache\FrontendFactory for why this one hook cannot be a plugin): P1 learned cache-id list + the pack's own reads
+     and writes
   2. around-plugin on the DB adapter's query() (MysqlFactory creates the adapter through the object manager): P3 / P3c
      database answers, optional and off by default
   3. around-plugin on the system config type's get(): P2 settings subset
@@ -13,8 +14,10 @@
   Hooks 1 to 3 are passive unless var/cachepack/enabled exists and the request is a storefront GET/HEAD web request.
 -->
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
-    <type name="Magento\Framework\App\Cache\Frontend\Factory">
-        <plugin name="storeframe_cachepack" type="Storeframe\Cachepack\Plugin\CacheFrontendFactory"/>
+    <type name="Magento\Framework\App\Cache\Frontend\Pool">
+        <arguments>
+            <argument name="frontendFactory" xsi:type="object">Storeframe\Cachepack\Cache\FrontendFactory</argument>
+        </arguments>
     </type>
     <type name="Magento\Framework\App\Cache\TypeListInterface">
         <plugin name="storeframe_cachepack" type="Storeframe\Cachepack\Plugin\CacheTypeList"/>

@@ -152,8 +152,10 @@ price, a stock value, a content block and a setting in the admin, and read the l
   own domain.
 - An address with a query string (filters, paging, search) gets the answers shared by its page type
   only, not answers of its own. "Not found" pages are not sped up.
-- The module replaces no core class. It works through plugins and one observer only, so another
-  extension that replaces the database adapter or the configuration reader does not push it out.
+- The module uses no class preference. It works through plugins, one observer and one constructor
+  argument (the cache pool gets its own factory), so another extension that replaces the database
+  adapter or the configuration reader does not push it out. It installs on a shop that is not
+  compiled yet: a first install, `setup:upgrade` before `setup:di:compile`, developer mode.
   `cachepack:status` shows whether each hook is in place.
 - It reaches into parts of Magento's cache adapter that are not public API, so it is tied to the
   framework releases named in `composer.json`.

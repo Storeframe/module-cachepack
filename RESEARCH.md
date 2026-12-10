@@ -6,9 +6,12 @@ It is written for developers who want to know what to trust before they run it o
 
 **The question was always the same:** how do you make a Magento page faster when PHP has to build
 it? That is every page the page cache (Varnish) cannot answer: the cart, the checkout, the account
-pages, the admin, and any other page on its first visit after a save, a reindex, a deploy or a cache
-clean. Magento keeps one cached copy per customer group, so signed-in customers get cached catalogue
-pages too; each group pays its own first visit.
+pages, the admin, and any other page after a save purged it, after the page cache let it go, or the
+first time it is asked for. Magento keeps one cached copy per customer context (customer group,
+store, currency and the like), so signed-in customers get cached catalogue pages too; each context
+pays its own build. Cachepack can only help a build of an address PHP built before (see "Repeat
+builds of an address"): the first build of an address, and any build right after a cache clean or
+a deploy, get nothing.
 
 | Part | What it answers |
 |---|---|
@@ -445,6 +448,37 @@ no database table added. Two changes came after the first releases:
   factory of its own instead. Tested on a copy of a shop without compiled code: 0.2.5 fails, 0.2.6
   passes, both for a module that was already on and one switched on halfway through the installer.
   Not yet run: a complete first install on a new server.
+
+## Repeat builds of an address (0.2.9)
+
+The kind of a page is known only after Magento routed the request, so the module keeps a note per
+page address (path, without the query string) that names the kind, and loads that kind's parts at
+the start of the next build. Up to 0.2.8 the note lived one hour, and an address used the query
+cache's answers only from its fifth build: it first had to learn its own answers four times, and
+while it learned it was served nothing.
+
+On a large production shop behind Varnish, 42,203 page requests reached PHP in one day, 42,183 of
+them for different paths (mostly crawled filter pages with the filters in the path). Such a page is
+built again when Varnish lets it go, after a day by default, long after a one-hour note is gone.
+
+Since 0.2.9 the note lives two days, and an address that is still learning its own answers is
+served the answers its kind has already proven; everything else it asks is read from the database
+and learned as before. The answers of the address itself still wait for its fifth build.
+
+| Check (staging copy of that shop, builds past Varnish, the category kind learned first) | 0.2.8 | 0.2.9 |
+|---|---|---|
+| Database queries of a new category address, builds 1 to 6 | 188, 184, 184, 184, 66, 66 | 128, 78, 78, 78, 53, 53 |
+| The same for a second address | 108, 104, 104, 104, 45, 45 | 172, 107, 107, 107, 60, 60 |
+| Check mode over 32 builds (8 addresses, 4 builds each) | | no difference |
+| Store switch by parameter and cookie, three stores, 6 builds each | right store every time | right store every time |
+| Life and size of one note in Redis | 1 hour | 2 days; about 350 bytes with its tag entry |
+
+The addresses differ between the two columns (an address learned once cannot be new again), so the
+rows compare the shape, not the totals: the drop now comes with the second build instead of the
+fifth. On the shop above, two days of notes are at most about 85,000 keys, some 30 MB of Redis.
+The first build of an address gets nothing, and so does every build after a cache clean or a deploy,
+which drop the notes. Guessing the kind of a page before routing would need rules about paths, which
+this module does not have.
 
 ## Bugs found while proving it
 

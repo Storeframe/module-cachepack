@@ -1,16 +1,23 @@
 # Cachepack
 
-Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, first visits and the admin panel. Learns what each page type needs and loads it in three trips at the start of the request, instead of hundreds of small calls. Tested on Luma and Hyvä storefronts and the admin.
+Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, pages rebuilt after the page cache let them go, and the admin panel. Learns what each page type needs and loads it in three trips at the start of the request, instead of hundreds of small calls. Tested on Luma and Hyvä storefronts and the admin.
 
 **Status: experimental.** Read "Limits" before use. `cachepack:on` switches on everything, admin pages and the query cache included; each of those two has its own off switch.
 
 ## The problem
 
 A shop is fast when a page comes ready-made from the page cache. It is slow when the server has to
-build the page: the cart, the checkout and account pages always; any other page on its first visit
-after a save, a reindex, a deploy or a cache clean, and pages the cache has not seen yet. Magento
-keeps one cached copy per customer group, so signed-in customers get cached catalogue pages too,
-and each group pays its own first visit.
+build the page: the cart, the checkout and account pages always; any other page after a save
+purged it, after the page cache let it go (one day by default), and the first time it is asked
+for. Magento keeps one cached copy per customer context (customer group, store, currency and the
+like), so signed-in customers get cached catalogue pages too, and each context pays its own build.
+
+What Cachepack can help is a build of a page address PHP built before. The kind of page (product,
+category, cart, ...) is only known once Magento has routed the request, so the module notes it per
+address, for two days, and loads that kind's parts at the start of the next build. The very first
+build of an address gets nothing, and neither does any build right after a cache clean or a deploy,
+which drop every note. An address asked for once (a crawler walking filter combinations, say) is
+never helped.
 
 To build one page, Magento asks its cache and its database some hundreds of small questions, one
 after the other. Most of them are the same on every request: which settings, which attributes,
@@ -44,7 +51,9 @@ When Magento's cache is cleaned, the packs go with it.
 
 **It adapts on the fly.**
 
-- **It learns.** After a kind of page was built a few times, its pack exists. It keeps relearning
+- **It learns.** After a kind of page was built a few times, its pack exists. A page address uses
+  the cache entries and settings of its kind from its second build on, and the query cache's
+  answers of its kind too; the answers of that one address come from its fifth build. It keeps relearning
   on a share of requests (at least 1 in 16), so a new extension or a changed theme is picked up by
   itself.
 - **It forgets.** A save in the admin, a reindex or a cache refresh sends the signal Magento uses

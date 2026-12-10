@@ -1,6 +1,6 @@
 # Cachepack
 
-Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, first visits and the admin panel. Learns what each page type needs and loads it in one trip, instead of hundreds of small calls. Tested on Luma and Hyvä storefronts and the admin.
+Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, first visits and the admin panel. Learns what each page type needs and loads it in three trips at the start of the request, instead of hundreds of small calls. Tested on Luma and Hyvä storefronts and the admin.
 
 **Status: experimental.** Read "Limits" before use. `cachepack:on` switches on everything, admin pages and the query cache included; each of those two has its own off switch.
 
@@ -20,7 +20,8 @@ which store, which menu.
 
 **Without Cachepack.** To build one page that the page cache cannot serve, Magento:
 
-- fetches 27 to 124 cache entries from Redis, one trip at a time, and unpacks each one again;
+- reads its cache 86 to 251 times, one trip at a time; 27 to 124 of those are entries that only change
+  on a save, a cache clean or a deploy, and it unpacks each one again;
 - loads its whole configuration (about 155 KB) to read less than 1% of it;
 - runs 60 to 200 database queries, one after the other.
 
@@ -49,12 +50,18 @@ When Magento's cache is cleaned, the packs go with it.
 - **It forgets.** A save in the admin, a reindex or a cache refresh sends the signal Magento uses
   to purge Varnish. The module follows that signal and drops the matching packs; a cache clean
   drops all of them, and no pack lives longer than one hour. A page that was being built while the
-  signal came writes nothing back.
+  signal came writes nothing back. A page that the page cache stored while an answer was in a pack
+  keeps that answer for its own lifetime in the page cache (one day by default in Magento), until
+  the page is purged.
 - **It checks itself.** See the self-check below.
 
 **Where the time goes.** Of the time Magento spends on those cache entries, the Redis trips are
 about a third; unpacking and decoding them again on every request is the rest. Cachepack saves
-both, and the skipped database queries on top.
+the trips only: the values are still fetched fresh and unpacked on every request. The settings part
+saves unpacking the full configuration, and the query cache saves the skipped database queries.
+At the start of a request the module makes three trips to Redis: the page-type pointer, the clean
+stamp and the per-address parts; then the parts of the page type; then the listed cache entries.
+A request that learns something reads the clean stamp once more before it writes.
 
 The technical name is **profile-guided prefetching**: the idea behind profile-guided optimization
 in compilers (watch real runs, then optimize for what really happens), applied to data instead of
@@ -62,10 +69,15 @@ code. The cache-entry and settings parts know nothing about products, prices or 
 so a new extension or a changed theme cannot confuse them.
 
 **The query cache in detail.** A query result is kept, for at most one hour, but only after different visitors
-got the identical answer, and only from Magento's own tables whose changes Magento signals:
-products, categories, attributes, content and stores. Carts, customers, orders, stock, tax rates,
-currency rates and any extension's own tables are always read fresh. This part works from a fixed
-list of tables and rules, so it is the one part that can be wrong when an extension changes such a
+got the identical answer, and only from tables whose changes Magento signals. The rule goes by the
+start of the table name: `catalog_product`, `catalog_category`, `catalogrule`, `cataloginventory`
+(not the stock items), `eav_`, `catalog_eav_`, `review`, `rating`, `cms_block`, `cms_page`,
+`directory_country` (countries and regions) and the `store`, `store_group` and `store_website`
+tables. An extension's own table whose name starts the same way is covered too. Carts, customers,
+orders, stock quantities and reservations, tax rates, currency rates, URL rewrites and any other
+table are always read fresh. A page that the page cache stored from such an answer keeps it for its
+own lifetime there (one day by default in Magento), until the page is purged. This part works from
+a fixed list of tables and rules, so it is the one part that can be wrong when an extension changes such a
 table without telling Magento. Two things stand against that: the self-check below, and its own
 switch (`cachepack:query-cache-off`).
 
@@ -77,8 +89,10 @@ when a setting differed. It stays off until a person runs `cachepack:query-cache
 `cachepack:status` shows it. The self-check does not make an old answer impossible. It limits how
 long one can live, and it tells you.
 
-The module adds no database table and changes no core file. It does nothing until it is switched
-on, and if anything goes wrong inside it, the page is built the normal way.
+The module adds no database table and changes no core file. Until it is switched on it keeps no
+pack and serves nothing, but its hooks still run: a GET page request checks for the switch file, and
+every clean of Magento's default cache writes a small clean stamp (`CACHEPACK_GEN`) to Redis. If
+anything goes wrong inside it, the page is built the normal way.
 
 ## What it brings
 
@@ -99,9 +113,10 @@ problem"). Cart, checkout and account pages are always built by PHP.
 | Account | 208 ms | 170 ms | 161 ms |
 
 With everything on, the default, pages lost 17 to 38 percent of their server time. With the query
-cache switched off it is 9 to 28 percent: the query cache adds about 20 points on product pages, about
-10 on home, category and cart pages, and 4 to 6 on checkout and account. On search the run with
-everything on was slower, by less than the noise between two identical runs. On a Hyva shop with few extensions the two
+cache switched off it is 9 to 28 percent. Two identical runs on this shop can differ by up to 43 ms,
+so only one gain of the query cache is clear: 75 ms on product pages. On home, category, cart,
+checkout and account it added 9 to 34 ms, within that noise. On search the run with everything on
+was slower, also within the noise. On a Hyva shop with few extensions the two
 generic parts gave 6 to 15 percent and the query cache added 0 to 4 points.
 
 The gain depends on the page, the theme and the extensions. Pages that come from the page cache
@@ -112,11 +127,16 @@ are not affected.
 - Magento 2.4.9, or Mage-OS on the same framework line (`magento/framework` 103.0.9, such as Mage-OS 4.1).
   Magento 2.4.8 and the releases built on it are not supported.
 - PHP 8.3 to 8.5 with the `igbinary` extension, running as PHP-FPM
-- The default cache on Redis, with a memory limit and an eviction policy set
+- The default cache on Redis, with a memory limit and the eviction policy `noeviction` or a
+  `volatile-*` one, or a Redis of its own for the cache. An `allkeys-*` policy can evict the tag
+  lists, and a pack whose tag list was evicted is not dropped when Magento cleans that tag
 - Production mode
 - Varnish as the page cache for the full effect
 
-Where a requirement is not met, the module stays passive.
+The module checks the `igbinary` extension, production mode, the switch file, Redis under the
+default cache (Symfony's Redis adapter) and that PHP is not running as a long-lived worker. Where
+one of these is missing it stays passive. Varnish, PHP-FPM and the Redis memory limit and eviction
+policy are not checked.
 
 ## Install
 
@@ -127,7 +147,7 @@ bin/magento cachepack:status
 bin/magento cachepack:on
 ```
 
-Nothing changes after installation: the module is off until `cachepack:on`. On a fresh install that
+Nothing is served from a pack after installation: the module is off until `cachepack:on`. On a fresh install that
 one command switches on everything: storefront, admin pages and the query cache. An earlier
 `cachepack:admin-off` or `cachepack:query-cache-off` stays in force. It works from the next
 request.
@@ -154,7 +174,7 @@ read. To keep a part off, run its `-off` command after the upgrade.
 
 No admin page comes from a page cache, so every one of them is built by PHP. Unless switched off
 with `cachepack:admin-off`, the module does for an admin screen what it does for a storefront page: it learns which cache
-entries and settings that screen always asks for and fetches them in one trip. The query cache is not
+entries and settings that screen always asks for and fetches them at the start, like a storefront page. The query cache is not
 used for admin pages, apart from settings tables (attribute definitions, stores, countries).
 
 - A screen is recognised by its route, controller and action, not by its address: addresses carry
@@ -178,7 +198,8 @@ price, a stock value, a content block and a setting in the admin, and read the l
 - It is as fresh as the page cache in front of the shop, not fresher.
 - Query cache: an extension that writes straight into Magento's own product, category, attribute or content
   tables, without the cache clean Magento does for such a change, can leave an old answer in place
-  for up to one hour, or until the self-check meets it. The page cache has the same blind spot.
+  for up to one hour, or until the self-check meets it, and longer in a page the page cache stored
+  from it. The page cache has the same blind spot.
 - The API, form posts and the command line are never touched. Admin pages are touched
   only when the admin is reached under the admin path set in env.php (`backend/frontName`).
 - An address with a query string (filters, paging, search) gets the answers shared by its page type
@@ -191,6 +212,13 @@ price, a stock value, a content block and a setting in the admin, and read the l
 - It reaches into parts of Magento's cache adapter that are not public API, so it is tied to the
   framework releases named in `composer.json`.
 - Developer mode is not supported: the module stays passive there.
+- Several web servers: the switch files (`enabled`, `admin-off`, `answers-off`, `verify`) and the
+  self-check's `strikes`, `tripped` and `answers-tripped` files live in each server's own
+  `var/cachepack/`, while the packs are shared in Redis. Run the commands on every server. A deploy
+  that replaces `var/` switches the module off on that server without a message. A server without
+  the switch file does not drop packs when a save there cleans cache tags, so every server that
+  saves, imports or runs cron needs it too. A self-check that switches a part off does so on its
+  own server only.
 
 ## More
 

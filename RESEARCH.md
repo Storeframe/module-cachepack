@@ -37,8 +37,8 @@ stay, with the reason they were dropped.
 
 | | Before | After |
 |---|---|---|
-| A page that PHP builds | Hundreds of small reads from the cache, the full configuration, and 60 to 200 database queries, one after the other | One read of a learned "pack" at the start; the rest only for what is new or personal |
-| Server time of such a page | 165 to 510 ms | 17 to 38% less with everything on, on a Luma shop with many extensions. On a Hyva shop with few: 6 to 15% from cache entries and settings, plus 0 to 4 points from the query cache |
+| A page that PHP builds | Hundreds of small reads from the cache, the full configuration, and 60 to 200 database queries, one after the other | Three reads of a learned "pack" at the start; the rest only for what is new or personal |
+| Server time of such a page | 208 to 390 ms on the shop measured in Part 5 (260 to 510 ms for the storefront pages in Part 4, about 770 ms for the admin product edit) | 17 to 38% less with everything on, on a Luma shop with many extensions. On a Hyva shop with few: 6 to 15% from cache entries and settings, plus 0 to 4 points from the query cache |
 | Ideas tested one by one | Shared-memory cache, file cache, a long-running PHP, building less | None was big enough alone on a healthy shop |
 | What worked | | Asking the small repeated questions together, per kind of page: the page pack |
 | What it does not touch | | Pages the page cache already serves, the API, and form posts |
@@ -145,7 +145,7 @@ matter.
 | A custom Magento compiler that turns hot paths into flatter code at deploy | Not built: the time is spread over about 150 places, none above 6%, and 28% is waiting for the database and the cache |
 | Preloading classes into PHP's code cache | Conflicts with checking files for changes, which a shop that is edited live needs |
 | One pre-merged set-up file per area, prepared at deploy (Magento's `setup:di:compile` already does part of this) | Inside the noise |
-| Creating injected objects only when first used | Nothing to gain: current releases already do this |
+| Creating injected objects only when first used | Mage-OS 3.6 has this behind a setting (PHP 8.4 lazy objects); see "Building less" in Part 4 |
 | Cache entries that only change with a deploy, written as PHP files so the code cache serves them | 8 to 17% on pages and 28 to 32% on small calls on one test shop, but capped at about 20 ms, and configuration values would lie decrypted on disk |
 | The same idea as a published module (GraphCommerce FastBoot) | Its authors report a category page from 161 to 129 ms; not measured here |
 | The admin's settings structure (a 7.9 MB cache entry, about 80 ms to unpack on the settings page) as a fast file | Not prototyped |
@@ -308,7 +308,7 @@ it changed a storefront page, so it was not shipped.
 # Part 5: how Cachepack works
 
 **In one line:** Cachepack learns, per kind of page, which questions always come with the same
-answer, and fetches them in one trip at the start of the request. PHP still starts clean every
+answer, and fetches them in three trips at the start of the request. PHP still starts clean every
 time; nothing is kept alive between requests.
 
 ## The three parts
@@ -324,15 +324,25 @@ each kind of page the module keeps a small pack in the shop's own default cache:
 
 Anything not in the pack takes Magento's normal path and is learned for next time. A missing
 pack costs speed only. A pack that is out of date is what the rules below and the self-check are
-for. An old answer is most likely in the query cache, and lives at most one hour.
+for. An old answer is most likely in the query cache, and lives at most one hour in the pack. A
+page that the page cache stored from it keeps it for the page's own lifetime there (one day by
+default in Magento), until the page is purged.
 
-**What is on by default.** Nothing, until `bin/magento cachepack:on`. On a fresh install that one
+**The trips.** At the start of a request the module makes three trips to Redis: the page-type
+pointer, the clean stamp and the per-address parts; then the parts of the page type; then the
+listed cache entries. A request that learns something reads the clean stamp once more before it
+writes. Only the trips are saved for the cache entries: their values are still read fresh and
+unpacked on every request.
+
+**What is on by default.** Nothing is served from a pack until `bin/magento cachepack:on`; the hooks still run, and every clean of the default cache writes the clean stamp. On a fresh install that one
 command switches on all three parts, for the storefront and the admin. The query cache and admin
 pages each have their own off switch (`cachepack:query-cache-off`, `cachepack:admin-off`); once used, it
 stays in force when `cachepack:on` is run again.
 
 **What each part is worth.** On a shop with many extensions, version 0.2.2, signed in as a customer
-with every request sent straight to PHP past Varnish, median of 15 rounds, in milliseconds:
+with every request sent straight to PHP past Varnish, median of 15 rounds, in milliseconds. Two
+identical runs can differ by up to 43 ms, so of the query cache's gains only the 75 ms on product
+pages is clear; its 9 to 34 ms on home, category, cart, checkout and account are within the noise:
 
 | Page | Without | Cache entries and settings only | All three parts |
 |---|---|---|---|
@@ -355,8 +365,14 @@ On a Hyva shop with few extensions, cache entries and settings gave 6 to 15%, an
   product's tag.
 - Any query inside a transaction, any query with a time or random function, and any table the same
   request wrote to.
-- Tables that do not tell Magento when they change: tax rates, currency rates, URL rewrites,
-  customer groups, rows of the configuration table, and every extension's own tables.
+- Tables that are not on the module's list of tables with a forget signal (by name prefix:
+  `catalog_product`, `catalog_category`, `catalogrule`, `cataloginventory` without the stock items,
+  `eav_`, `catalog_eav_`, `review`, `rating`, `cms_block`, `cms_page`, `directory_country`, and the
+  store tables): tax rates and currency rates, which clean no cache tag when they change; URL
+  rewrites, where a rewrite saved on its own cleans the tags of its product, category or page but
+  bulk writes (on a product or category save, an import) clean none of their own and no tag covers
+  the whole table; customer groups; rows of the configuration table; and every other table. An
+  extension's table whose name starts with one of those prefixes is treated like Magento's own.
 - On pages the page cache does not hold (cart, checkout, account, private-content calls): no shop
   data at all, only cached results from settings tables (attribute definitions, stores, countries). A page counts as "held" only when it was sent as HTML with a public
   Cache-Control header.
@@ -367,14 +383,22 @@ On a Hyva shop with few extensions, cache entries and settings gave 6 to 15%, an
   that purges Varnish (`clean_cache_by_tags`) and drops every pack with one of those tags.
 - When a cache type is cleaned or refreshed: every pack goes. A configuration clean drops every pack
   with settings.
-- After one hour, counted from the first write, however often the pack was rewritten.
+- After one hour, counted from the first write, however often the pack was rewritten. A page the
+  page cache stored from it is not part of that hour.
 - When the same page got two different answers for the same question: that answer is not
   remembered again until the module forgets everything (a cache type clean, a self-check strike,
   `cachepack:on` or `cachepack:off`), or the page goes an hour without learning.
 
 **When it does nothing**
 - Outside production mode, without Redis under the default cache or without the igbinary extension,
-  in a long-running PHP worker, and without the switch file.
+  in a long-running PHP worker, and without the switch file. These are the only conditions checked:
+  Varnish, PHP-FPM and the Redis eviction policy are not. An `allkeys-*` policy can evict the tag
+  lists, and a pack whose tag list was evicted misses its clean; use `noeviction`, a `volatile-*`
+  policy or a Redis of its own for the cache.
+- On a server without the switch file. The switch files and the self-check's files live in each
+  server's own `var/cachepack/`, while the packs are shared in Redis: a deploy that replaces `var/`
+  switches that server off silently, a save on a server without the switch file does not drop
+  packs by tag, and a self-check switches a part off on its own server only.
 - For the API, form posts, cron and the command line. The admin is served when it is reached
   under the admin path set in env.php (`backend/frontName`); an admin under any other path stays
   passive.
@@ -488,7 +512,7 @@ nothing.
 |---|---|---|
 | Carts, checkout, customers | Never remembered; read fresh on every request. No object survives between requests | No real order was placed with the module on |
 | Prices and catalogue | Forgotten on the same signal that purges Varnish; tax and currency rates never remembered | An extension that keeps its own fast-changing data and shows it on cached pages without a cache tag. Varnish has the same blind spot |
-| A wrong answer | One request in 50 checked; three differences in a day switch that part off | The check bounds how long a wrong answer lives (at most one hour); it does not make one impossible. A page with little traffic is rarely checked |
+| A wrong answer | One request in 50 checked; three differences in a day switch that part off | The check bounds how long a wrong answer lives in a pack (at most one hour); a page the page cache stored from it keeps it longer. It does not make one impossible. A page with little traffic is rarely checked |
 | Other extensions | Plugins, one observer, one constructor argument: no class preference, no core file, no table. Any error and the page is built normally | Speed with Magento's standard, uncompiled plugin code; a complete first install on a new server |
 | The admin | Check mode clean on two shops; role refusals unchanged | Several admins working for hours. An admin under a path other than the one in env.php is not served |
 | Where it runs | Production mode, PHP-FPM, Redis with igbinary; in developer or default mode or a long-running worker it stays passive | Developer and default mode and a long-running PHP worker: passive by design, not proven unworkable. With Magento's built-in page cache it runs, but caches only results from settings tables; not measured |

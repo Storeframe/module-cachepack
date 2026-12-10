@@ -6,7 +6,9 @@ It is written for developers who want to know what to trust before they run it o
 
 **The question was always the same:** how do you make a Magento page faster when PHP has to build
 it? That is every page the page cache (Varnish) cannot answer: the cart, the checkout, the account
-pages, every page of a signed-in customer, the admin, and the first visit after a cache clean.
+pages, the admin, and any other page on its first visit after a save, a reindex, a deploy or a cache
+clean. Magento keeps one cached copy per customer group, so signed-in customers get cached catalogue
+pages too; each group pays its own first visit.
 
 | Part | What it answers |
 |---|---|
@@ -320,16 +322,17 @@ each kind of page the module keeps a small pack in the shop's own default cache:
 | **Settings** | The configuration paths this kind of page reads | Only those are loaded, not the full configuration. Stored encrypted, like Magento's own configuration cache | No unpacking of 155 KB to read under 1% of it |
 | **Query cache** | Query results that came back identical for different visitors | Answered from the pack, for at most one hour | The repeated catalogue and attribute queries come from one read |
 
-Anything not in the pack takes Magento's normal path and is learned for next time. A wrong or
-missing pack costs speed, never correctness.
+Anything not in the pack takes Magento's normal path and is learned for next time. A missing
+pack costs speed only. A pack that is out of date is what the rules below and the self-check are
+for. An old answer is most likely in the query cache, and lives at most one hour.
 
 **What is on by default.** Nothing, until `bin/magento cachepack:on`. On a fresh install that one
 command switches on all three parts, for the storefront and the admin. The query cache and admin
 pages each have their own off switch (`cachepack:query-cache-off`, `cachepack:admin-off`); once used, it
 stays in force when `cachepack:on` is run again.
 
-**What each part is worth.** On a shop with many extensions, signed-in customer, median of 15
-rounds, in milliseconds:
+**What each part is worth.** On a shop with many extensions, version 0.2.2, signed in as a customer
+with every request sent straight to PHP past Varnish, median of 15 rounds, in milliseconds:
 
 | Page | Without | Cache entries and settings only | All three parts |
 |---|---|---|---|
@@ -347,7 +350,9 @@ On a Hyva shop with few extensions, cache entries and settings gave 6 to 15%, an
 ## The rules that keep it correct
 
 **What it never remembers**
-- Cart, customer, order, session and stock data.
+- Cart, customer, order and session data, stock quantities and reservations. The in-stock or
+  out-of-stock index is kept like other product data and forgotten when Magento cleans that
+  product's tag.
 - Any query inside a transaction, any query with a time or random function, and any table the same
   request wrote to.
 - Tables that do not tell Magento when they change: tax rates, currency rates, URL rewrites,

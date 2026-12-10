@@ -1,6 +1,6 @@
 {
     "name": "storeframe/module-cachepack",
-    "description": "Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, signed-in customers, first visits and the admin panel. Learns what each page type needs and loads it in one trip, instead of hundreds of small cache and database calls. Tested on Luma and Hyvä.",
+    "description": "Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, first visits and the admin panel. Learns what each page type needs and loads it in one trip, instead of hundreds of small calls. Tested on Luma and Hyvä.",
     "type": "magento2-module",
     "license": "OSL-3.0",
     "authors": [

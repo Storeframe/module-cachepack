@@ -1,14 +1,16 @@
 # Cachepack
 
-Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, signed-in customers, first visits and the admin panel. Learns what each page type needs and loads it in one trip, instead of hundreds of small cache and database calls. Tested on Luma and Hyvä storefronts and the admin.
+Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, first visits and the admin panel. Learns what each page type needs and loads it in one trip, instead of hundreds of small calls. Tested on Luma and Hyvä storefronts and the admin.
 
 **Status: experimental.** Read "Limits" before use. `cachepack:on` switches on everything, admin pages and the query cache included; each of those two has its own off switch.
 
 ## The problem
 
 A shop is fast when a page comes ready-made from the page cache. It is slow when the server has to
-build the page: the cart, the checkout, account pages, every page of a signed-in customer, and the
-first visit after the cache was cleaned.
+build the page: the cart, the checkout and account pages always; any other page on its first visit
+after a save, a reindex, a deploy or a cache clean, and pages the cache has not seen yet. Magento
+keeps one cached copy per customer group, so signed-in customers get cached catalogue pages too,
+and each group pays its own first visit.
 
 To build one page, Magento asks its cache and its database some hundreds of small questions, one
 after the other. Most of them are the same on every request: which settings, which attributes,
@@ -33,8 +35,8 @@ screen) the module keeps a *pack* with three parts:
 | Settings | Only the configuration values this kind of page reads | Loading and unpacking the full configuration |
 | Query cache | Query results that came back identical for different visitors | Those queries are answered from the pack instead of the database |
 
-Anything not in the pack takes Magento's normal path. A missing or wrong pack costs speed, never
-correctness.
+Anything not in the pack takes Magento's normal path. A missing pack costs speed only. A pack
+that is out of date is what the forget rules and the self-check below are for.
 
 **Where the pack lives.** In Magento's own cache, in Redis. No new service and no database table.
 When Magento's cache is cleaned, the packs go with it.
@@ -80,8 +82,11 @@ on, and if anything goes wrong inside it, the page is built the normal way.
 
 ## What it brings
 
-Server time of a page that PHP builds, for a signed-in customer, measured on a Luma shop with many
-extensions in production mode (median of 15 interleaved rounds):
+Server time of a page that PHP builds, measured with version 0.2.2 on a Luma shop with many extensions
+in production mode (median of 15 interleaved rounds). The test signed in as a customer and sent every
+request straight to PHP, past Varnish, so each page was built every time. On a live shop Varnish
+serves most home, category, product and search views; these numbers apply when it cannot (see "The
+problem"). Cart, checkout and account pages are always built by PHP.
 
 | Page | Without | With, query cache off | With (default) |
 |---|---|---|---|
@@ -93,8 +98,8 @@ extensions in production mode (median of 15 interleaved rounds):
 | Checkout | 297 ms | 242 ms | 225 ms |
 | Account | 208 ms | 170 ms | 161 ms |
 
-With everything on, the default, pages lost 17 to 38 percent of their server time. With database
-answers switched off it is 9 to 28 percent: answers add about 20 points on product pages, about
+With everything on, the default, pages lost 17 to 38 percent of their server time. With the query
+cache switched off it is 9 to 28 percent: the query cache adds about 20 points on product pages, about
 10 on home, category and cart pages, and 4 to 6 on checkout and account. On search the run with
 everything on was slower, by less than the noise between two identical runs. On a Hyva shop with few extensions the two
 generic parts gave 6 to 15 percent and the query cache added 0 to 4 points.
@@ -104,7 +109,8 @@ are not affected.
 
 ## Requirements
 
-- Mage-OS 3.5 to 4.1, or Magento 2.4.9
+- Magento 2.4.9, or Mage-OS on the same framework line (`magento/framework` 103.0.9, such as Mage-OS 4.1).
+  Magento 2.4.8 and the releases built on it are not supported.
 - PHP 8.3 to 8.5 with the `igbinary` extension, running as PHP-FPM
 - The default cache on Redis, with a memory limit and an eviction policy set
 - Production mode

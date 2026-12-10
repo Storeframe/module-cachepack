@@ -36,7 +36,7 @@ stay, with the reason they were dropped.
 | | Before | After |
 |---|---|---|
 | A page that PHP builds | Hundreds of small reads from the cache, the full configuration, and 60 to 200 database queries, one after the other | One read of a learned "pack" at the start; the rest only for what is new or personal |
-| Server time of such a page | 165 to 510 ms | 17 to 38% less with everything on, on a Luma shop with many extensions. On a Hyva shop with few: 6 to 15% from cache entries and settings, plus 0 to 4 points from database answers |
+| Server time of such a page | 165 to 510 ms | 17 to 38% less with everything on, on a Luma shop with many extensions. On a Hyva shop with few: 6 to 15% from cache entries and settings, plus 0 to 4 points from the query cache |
 | Ideas tested one by one | Shared-memory cache, file cache, a long-running PHP, building less | None was big enough alone on a healthy shop |
 | What worked | | Asking the small repeated questions together, per kind of page: the page pack |
 | What it does not touch | | Pages the page cache already serves, the API, and form posts |
@@ -181,7 +181,7 @@ authors' own and were not reproduced here:
 | The admin category tree counting products per category (266 queries to 5 on one catalogue) | Shipped as a separate patch |
 
 The closest work outside Magento is an object-cache plugin for WordPress that learns which cache
-keys a page uses. It learns keys only, no settings or database answers.
+keys a page uses. It learns keys only, no settings or query results.
 
 # Part 4: small ideas, measured one by one
 
@@ -318,13 +318,13 @@ each kind of page the module keeps a small pack in the shop's own default cache:
 |---|---|---|---|
 | **Cache entries** | The list of cache ids this kind of page reads | All of them fetched in one trip at the start. Only the list is remembered; the values are always live | Hundreds of trips become one |
 | **Settings** | The configuration paths this kind of page reads | Only those are loaded, not the full configuration. Stored encrypted, like Magento's own configuration cache | No unpacking of 155 KB to read under 1% of it |
-| **Database answers** | Query results that came back identical for different visitors | Answered from the pack, for at most one hour | The repeated catalogue and attribute queries come from one read |
+| **Query cache** | Query results that came back identical for different visitors | Answered from the pack, for at most one hour | The repeated catalogue and attribute queries come from one read |
 
 Anything not in the pack takes Magento's normal path and is learned for next time. A wrong or
 missing pack costs speed, never correctness.
 
 **What is on by default.** Nothing, until `bin/magento cachepack:on`. On a fresh install that one
-command switches on all three parts, for the storefront and the admin. Database answers and admin
+command switches on all three parts, for the storefront and the admin. The query cache and admin
 pages each have their own off switch (`cachepack:answers-off`, `cachepack:admin-off`); once used, it
 stays in force when `cachepack:on` is run again.
 
@@ -341,7 +341,7 @@ rounds, in milliseconds:
 | Checkout | 297 | 242 | 225 |
 | Account | 208 | 170 | 161 |
 
-On a Hyva shop with few extensions, cache entries and settings gave 6 to 15%, and database answers added
+On a Hyva shop with few extensions, cache entries and settings gave 6 to 15%, and the query cache added
 0 to 4 percentage points.
 
 ## The rules that keep it correct
@@ -353,11 +353,11 @@ On a Hyva shop with few extensions, cache entries and settings gave 6 to 15%, an
 - Tables that do not tell Magento when they change: tax rates, currency rates, URL rewrites,
   customer groups, rows of the configuration table, and every extension's own tables.
 - On pages the page cache does not hold (cart, checkout, account, private-content calls): no shop
-  data at all, only settings answers (attribute definitions, stores, countries). A page counts as "held" only when it was sent as HTML with a public
+  data at all, only cached results from settings tables (attribute definitions, stores, countries). A page counts as "held" only when it was sent as HTML with a public
   Cache-Control header.
 
 **When it forgets**
-- When Magento tells Varnish to drop pages. A remembered answer carries the cache tags of the pages
+- When Magento tells Varnish to drop pages. A cached query result carries the cache tags of the pages
   that taught it and of the products and categories it holds. The module listens to the same event
   that purges Varnish (`clean_cache_by_tags`) and drops every pack with one of those tags.
 - When a cache type is cleaned or refreshed: every pack goes. A configuration clean drops every pack
@@ -386,12 +386,12 @@ On a Hyva shop with few extensions, cache entries and settings gave 6 to 15%, an
 
 One request in 50 is answered the slow way on purpose, and what the pack held is compared with the
 real data. A difference drops every pack and counts as a strike. Three strikes in 24 hours write a
-file that switches database answers off (or the whole module, for a settings difference) until a
+file that switches the query cache off (or the whole module, for a settings difference) until a
 person switches it on again. `cachepack:status` shows why.
 
 This was proven with a planted fault: a test plugin made country queries return no rows while the
 pack still held them. Each of the three rounds was logged and dropped the packs; the third switched
-database answers off. With two admins signed in at the same time, 60 requests, every one checked:
+the query cache off. With two admins signed in at the same time, 60 requests, every one checked:
 no difference.
 
 The limit: a fault on a page with little traffic takes long to meet a checked request. Then the
@@ -432,7 +432,7 @@ menu bug below.
 | A cart kept an old price after a price change | Cart pages had learned product data, and nothing tells a cart request that a product changed | Pages the page cache does not hold learn settings only |
 | A private-content call still remembered product data with one set of extensions | It built a cacheable layout, which counted as "held by the page cache" | "Held" is now read from what was actually sent: HTML with a public Cache-Control header |
 | The menu fragment answered with an error with one set of extensions | The module asked every layout block for its cache tags, and a block the fragment never draws failed | Tags are read from the page's `X-Magento-Tags` header only; blocks are never asked |
-| A search page still listed a product after it was disabled | The page that taught the answer no longer showed that product, so its tag was missing | A remembered answer also carries the tags of the products and categories it holds |
+| A search page still listed a product after it was disabled | The page that taught the answer no longer showed that product, so its tag was missing | A cached query result also carries the tags of the products and categories it holds |
 | A product page kept a price with the old tax rate | Tax rates clean no cache tag when they change | Only tables that report their changes are remembered. Cost: about a third of the gain on home, product and search pages, none on category pages |
 | Refreshing one cache type by hand left the packs in place | Only tag and configuration cleans were followed | Any cleaned cache type drops every pack |
 
@@ -448,7 +448,7 @@ without running it. That found bugs no test had triggered:
 | Tag lists were silently cut at a limit | Fixed caps on tags per page and per pack | Over the limit, nothing is learned |
 | An admin on a custom path, and API or cron in a subfolder, were not recognised | The request was judged by its address alone | The module goes passive as soon as Magento sets an area other than the storefront |
 | Anyone could create packs without end | Pack ids used the host name, any store cookie and any query string, and "not found" pages were learned | See "When it does nothing" |
-| A HEAD request switched database answers off for its kind of page | A HEAD answer is never held by the page cache | HEAD requests teach nothing |
+| A HEAD request switched the query cache off for its kind of page | A HEAD answer is never held by the page cache | HEAD requests teach nothing |
 | Rows of the configuration table could be remembered unencrypted | The table was treated as a settings table | Never remembered |
 | A failed clean left no trace while the module was passive | The error was caught and dropped | It is logged |
 | The package could be installed on Magento 2.4.8 | Version ranges one release too wide | Requires the 2.4.9 framework line |
@@ -458,7 +458,8 @@ without running it. That found bugs no test had triggered:
 No admin page comes from a page cache, so PHP builds every one. A screen is recognised by its
 route, controller and action (addresses carry a secret key and record ids); nothing is learned
 without a signed-in admin. Only the cache entry list, the settings
-and the settings answers (attribute definitions, stores, countries) apply; no other database answers.
+and cached results from settings tables (attribute definitions, stores, countries) apply; no other
+query results.
 
 | Shop | Check mode | Speed |
 |---|---|---|
@@ -479,5 +480,5 @@ nothing.
 | A wrong answer | One request in 50 checked; three differences in a day switch that part off | The check bounds how long a wrong answer lives (at most one hour); it does not make one impossible. A page with little traffic is rarely checked |
 | Other extensions | Plugins, one observer, one constructor argument: no class preference, no core file, no table. Any error and the page is built normally | Speed with Magento's standard, uncompiled plugin code; a complete first install on a new server |
 | The admin | Check mode clean on two shops; role refusals unchanged | Several admins working for hours. An admin under a path other than the one in env.php is not served |
-| Where it runs | Production mode, PHP-FPM, Redis with igbinary; in developer or default mode or a long-running worker it stays passive | Developer and default mode and a long-running PHP worker: passive by design, not proven unworkable. With Magento's built-in page cache it runs, but remembers only settings answers; not measured |
+| Where it runs | Production mode, PHP-FPM, Redis with igbinary; in developer or default mode or a long-running worker it stays passive | Developer and default mode and a long-running PHP worker: passive by design, not proven unworkable. With Magento's built-in page cache it runs, but caches only results from settings tables; not measured |
 | The numbers | Interleaved rounds, module on and off | A week of real traffic. The numbers quoted from other authors in Part 3 |

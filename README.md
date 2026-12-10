@@ -2,7 +2,7 @@
 
 Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, signed-in customers, first visits and the admin panel. Learns what each page type needs and loads it in one trip, instead of hundreds of small cache and database calls. Works with Luma and Hyvä.
 
-**Status: experimental.** Read "Limits" before use. Admin pages are served only with their own switch, which is off by default.
+**Status: experimental.** Read "Limits" before use. `cachepack:on` switches on everything, admin pages and database answers included; each of those two has its own off switch.
 
 ## The problem
 
@@ -71,9 +71,9 @@ extensions in production mode (median of 15 interleaved rounds):
 | Account | 208 ms | 170 ms | 161 ms |
 
 With everything on, the default, pages lost 17 to 38 percent of their server time. With database
-answers switched off it is 6 to 29 percent: they add about ten points
-on home, category and product pages and nothing on search, cart and account pages (differences of a
-few points between the last two columns are noise). On a shop with few extensions the two
+answers switched off it is 9 to 28 percent: answers add about 20 points on product pages, about
+10 on home, category and cart pages, and 4 to 6 on checkout and account. On search the run with
+everything on was slower, by less than the noise between two identical runs. On a shop with few extensions the two
 generic parts gave 6 to 15 percent and database answers added 0 to 4 points.
 
 The gain depends on the page, the theme and the extensions. Pages that come from the page cache
@@ -98,8 +98,9 @@ bin/magento cachepack:status
 bin/magento cachepack:on
 ```
 
-Nothing changes after installation: the module is off until `cachepack:on`. That one command
-switches on everything: storefront, admin pages and database answers. It works from the next
+Nothing changes after installation: the module is off until `cachepack:on`. On a fresh install that
+one command switches on everything: storefront, admin pages and database answers. An earlier
+`cachepack:admin-off` or `cachepack:answers-off` stays in force. It works from the next
 request.
 
 ## Commands
@@ -123,7 +124,7 @@ read. To keep a part off, run its `-off` command after the upgrade.
 No admin page comes from a page cache, so every one of them is built by PHP. Unless switched off
 with `cachepack:admin-off`, the module does for an admin screen what it does for a storefront page: it learns which cache
 entries and settings that screen always asks for and fetches them in one trip. Database answers are not
-remembered for admin pages, apart from the country list.
+remembered for admin pages, apart from settings answers (attribute definitions, stores, countries).
 
 - A screen is recognised by its route, controller and action, not by its address: addresses carry
   a secret key and record ids.
@@ -148,8 +149,7 @@ price, a stock value, a content block and a setting in the admin, and read the l
   tables, without the cache clean Magento does for such a change, can leave an old answer in place
   for up to one hour, or until the self-check meets it. The page cache has the same blind spot.
 - The API, form posts and the command line are never touched. Admin pages are touched
-  only when the admin is reached under its configured path on the shop's
-  own domain.
+  only when the admin is reached under the admin path set in env.php (`backend/frontName`).
 - An address with a query string (filters, paging, search) gets the answers shared by its page type
   only, not answers of its own. "Not found" pages are not sped up.
 - The module uses no class preference. It works through plugins, one observer and one constructor

@@ -1,6 +1,6 @@
 # Cachepack
 
-Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, signed-in customers, first visits and the admin panel. Learns what each page type needs and loads it in one trip, instead of hundreds of small cache and database calls. Works with Luma and Hyvä.
+Profile-guided prefetching for uncached page performance on Magento 2 and Mage-OS, storefront and admin: cart, checkout, account, signed-in customers, first visits and the admin panel. Learns what each page type needs and loads it in one trip, instead of hundreds of small cache and database calls. Tested on Luma and Hyvä storefronts and the admin.
 
 **Status: experimental.** Read "Limits" before use. `cachepack:on` switches on everything, admin pages and database answers included; each of those two has its own off switch.
 
@@ -14,29 +14,52 @@ To build one page, Magento asks its cache and its database some hundreds of smal
 after the other. Most of them are the same on every request: which settings, which attributes,
 which store, which menu.
 
-## What the module does
+## How it works
 
-Cachepack learns, per kind of page, which of those questions always come and always get the same
-answer. On the next request it fetches them in one trip instead of hundreds.
+**Without Cachepack.** To build one page that the page cache cannot serve, Magento:
 
-The technical name is **profile-guided prefetching**, and its goal is uncached page performance:
-the pages no page cache can serve. It is the idea behind profile-guided
-optimization in compilers (watch real runs, then optimize for what really happens), applied to data
-instead of code. The profile is not written by hand and not built in: the module learns it live
-from real traffic, corrects it on every request and drops it when Magento cleans its cache. A wrong
-or missing profile costs speed, never correctness: the page fetches what is missing the normal way.
+- fetches 27 to 124 cache entries from Redis, one trip at a time, and unpacks each one again;
+- loads its whole configuration (about 155 KB) to read less than 1% of it;
+- runs 60 to 200 database queries, one after the other.
 
-1. **It learns.** After a page was built a few times, the module knows what that page always asks.
-2. **It fetches in one go.** The cache entries and settings the page needs are read at the start.
-3. **It forgets when something changes.** A save in the admin, a reindex or a cache refresh sends
-   the same signal Magento uses to clean its page cache and to purge Varnish. The module follows
-   that signal, and a page that was being built while the signal came writes nothing back.
+Most of these get the same answer on every request.
 
-These parts know nothing about products, prices or any other content. They only see which cache
-entries and settings a page asks for, so a new extension or a changed theme cannot confuse them:
-the profile simply relearns.
+**With Cachepack.** For each kind of page (home, category, product, cart, checkout, an admin
+screen) the module keeps a *pack* with three parts:
 
-The third part is **database answers**. A database answer is also kept, for at most one hour, but only after different visitors
+| Part | What it holds | What it saves |
+|---|---|---|
+| Cache entries | The list of cache entries this kind of page always asks for | All of them come from Redis in one trip at the start of the request |
+| Settings | Only the configuration values this kind of page reads | Loading and unpacking the full configuration |
+| Database answers | Query results that came back identical for different visitors | Those queries are answered from the pack instead of the database |
+
+Anything not in the pack takes Magento's normal path. A missing or wrong pack costs speed, never
+correctness.
+
+**Where the pack lives.** In Magento's own cache, in Redis. No new service and no database table.
+When Magento's cache is cleaned, the packs go with it.
+
+**It adapts on the fly.**
+
+- **It learns.** After a kind of page was built a few times, its pack exists. It keeps relearning
+  on a share of requests (at least 1 in 16), so a new extension or a changed theme is picked up by
+  itself.
+- **It forgets.** A save in the admin, a reindex or a cache refresh sends the signal Magento uses
+  to purge Varnish. The module follows that signal and drops the matching packs; a cache clean
+  drops all of them, and no pack lives longer than one hour. A page that was being built while the
+  signal came writes nothing back.
+- **It checks itself.** See the self-check below.
+
+**Where the time goes.** Of the time Magento spends on those cache entries, the Redis trips are
+about a third; unpacking and decoding them again on every request is the rest. Cachepack saves
+both, and the skipped database queries on top.
+
+The technical name is **profile-guided prefetching**: the idea behind profile-guided optimization
+in compilers (watch real runs, then optimize for what really happens), applied to data instead of
+code. The cache-entry and settings parts know nothing about products, prices or any other content,
+so a new extension or a changed theme cannot confuse them.
+
+**Database answers in detail.** A database answer is kept, for at most one hour, but only after different visitors
 got the identical answer, and only from Magento's own tables whose changes Magento signals:
 products, categories, attributes, content and stores. Carts, customers, orders, stock, tax rates,
 currency rates and any extension's own tables are always read fresh. This part works from a fixed

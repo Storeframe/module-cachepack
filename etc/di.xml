@@ -6,12 +6,13 @@
      Cache\FrontendFactory for why this one hook cannot be a plugin): P1 learned cache-id list + the pack's own reads
      and writes
   2. around-plugin on the DB adapter's query() (MysqlFactory creates the adapter through the object manager): P3 / P3c
-     database answers, optional and off by default
+     query cache, on with the main switch (cachepack:query-cache-off switches it off)
   3. around-plugin on the system config type's get(): P2 settings subset
   4. after-plugin on the cache type list: a cleaned cache type makes Cachepack forget everything
   5. after-plugin on the application state: once the area is known and is not the storefront, the engine goes passive
   6. observer on clean_cache_by_tags (etc/events.xml): packs go with the entity tags Magento announces, like Varnish pages
-  Hooks 1 to 3 are passive unless var/cachepack/enabled exists and the request is a storefront GET/HEAD web request.
+  Hooks 1 to 3 are passive unless var/cachepack/enabled exists and the request is a GET/HEAD web request for a
+  storefront page or for the admin under its env.php path (var/cachepack/admin-off leaves the admin alone).
 -->
 <config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="urn:magento:framework:ObjectManager/etc/config.xsd">
     <type name="Magento\Framework\App\Cache\Frontend\Pool">
@@ -39,8 +40,8 @@
                 <item name="storeframe_cachepack_off" xsi:type="object">Storeframe\Cachepack\Console\Command\Off</item>
                 <item name="storeframe_cachepack_admin_on" xsi:type="object">Storeframe\Cachepack\Console\Command\AdminOn</item>
                 <item name="storeframe_cachepack_admin_off" xsi:type="object">Storeframe\Cachepack\Console\Command\AdminOff</item>
-                <item name="storeframe_cachepack_answers_on" xsi:type="object">Storeframe\Cachepack\Console\Command\AnswersOn</item>
-                <item name="storeframe_cachepack_answers_off" xsi:type="object">Storeframe\Cachepack\Console\Command\AnswersOff</item>
+                <item name="storeframe_cachepack_query_cache_on" xsi:type="object">Storeframe\Cachepack\Console\Command\QueryCacheOn</item>
+                <item name="storeframe_cachepack_query_cache_off" xsi:type="object">Storeframe\Cachepack\Console\Command\QueryCacheOff</item>
             </argument>
         </arguments>
     </type>
@@ -59,10 +60,10 @@
     <virtualType name="Storeframe\Cachepack\Console\Command\AdminOff" type="Storeframe\Cachepack\Console\Command\CachepackCommand">
         <arguments><argument name="action" xsi:type="string">admin-off</argument></arguments>
     </virtualType>
-    <virtualType name="Storeframe\Cachepack\Console\Command\AnswersOn" type="Storeframe\Cachepack\Console\Command\CachepackCommand">
-        <arguments><argument name="action" xsi:type="string">answers-on</argument></arguments>
+    <virtualType name="Storeframe\Cachepack\Console\Command\QueryCacheOn" type="Storeframe\Cachepack\Console\Command\CachepackCommand">
+        <arguments><argument name="action" xsi:type="string">query-cache-on</argument></arguments>
     </virtualType>
-    <virtualType name="Storeframe\Cachepack\Console\Command\AnswersOff" type="Storeframe\Cachepack\Console\Command\CachepackCommand">
-        <arguments><argument name="action" xsi:type="string">answers-off</argument></arguments>
+    <virtualType name="Storeframe\Cachepack\Console\Command\QueryCacheOff" type="Storeframe\Cachepack\Console\Command\CachepackCommand">
+        <arguments><argument name="action" xsi:type="string">query-cache-off</argument></arguments>
     </virtualType>
 </config>

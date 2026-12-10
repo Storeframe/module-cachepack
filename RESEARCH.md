@@ -325,7 +325,7 @@ missing pack costs speed, never correctness.
 
 **What is on by default.** Nothing, until `bin/magento cachepack:on`. On a fresh install that one
 command switches on all three parts, for the storefront and the admin. The query cache and admin
-pages each have their own off switch (`cachepack:answers-off`, `cachepack:admin-off`); once used, it
+pages each have their own off switch (`cachepack:query-cache-off`, `cachepack:admin-off`); once used, it
 stays in force when `cachepack:on` is run again.
 
 **What each part is worth.** On a shop with many extensions, signed-in customer, median of 15

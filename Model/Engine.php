@@ -25,15 +25,15 @@ use Storeframe\Cachepack\DB\FakeStatement;
  *
  *  P1  learned list of cache ids per page type, fetched with ONE multi-get
  *  P2  settings subset: only the config paths the page type reads (System::get), encrypted like Magento's own config cache
- *  P3  database answers identical for every request of the page type (class b) or of every page type of the store (class a)
- *  P3c database answers per URL (class c)
+ *  P3  query cache: results identical for every request of the page type (class b) or of every page type of the store (class a)
+ *  P3c query cache: results per URL (class c)
  *
  * Active only when var/cachepack/enabled exists, in production mode, for storefront GET/HEAD web requests in normal
  * (non-worker) PHP mode, with igbinary loaded and the Symfony Redis adapter below the default frontend. Anything else:
  * passive (pages as without the module). Any Throwable inside pack code switches the pack off for the rest of the request.
  * Shop data (P3, P3c) is remembered only from responses the page cache in front of the shop may hold (HTML sent with a
- * public Cache-Control header) and served only to page types that are held; other requests get settings answers only.
- * Only answers from tables with a forget signal of their own are remembered (signalled()).
+ * public Cache-Control header) and served only to page types that are held; other requests get cached results from settings tables only.
+ * Only results from tables with a forget signal of their own are remembered (signalled()).
  * Forgetting: Magento's own cache tags (X-Magento-Tags of the teaching pages, tags of the remembered rows, generic tags per
  * table), a config clean, and any cleaned cache type (which drops every pack).
  * Learning writes happen at the end of the request, only when something changed; nothing is kept between requests in memory.
@@ -50,13 +50,13 @@ final class Engine
     public const TTL = 3600;
     public const DROP_AFTER = 3, MAX_IDS = 400, SAMPLE = 16, MIN_OBS = 4, MAX_KEYS = 800;
     public const DIR = 'cachepack', ENABLED = 'enabled', VERIFY = 'verify', LOG = 'cachepack.log';
-    /** admin pages and database answers are on with the main switch; these files switch one of them off */
+    /** admin pages and the query cache are on with the main switch; these files switch one of them off */
     public const ADMIN_OFF = 'admin-off', ANSWERS_OFF = 'answers-off';
     /**
      * Self-check. One request in SELF_EVERY (or the number in var/cachepack/selfcheck) runs in check mode: it reads the
      * real data next to every remembered answer and serves the real data. A difference drops every pack and counts as a
      * strike; STRIKES strikes inside STRIKE_WINDOW seconds write a file that switches the part off until a person
-     * switches it on again: database answers (ANSWERS_TRIPPED) or, for a settings difference, the whole module (TRIPPED).
+     * switches it on again: the query cache (ANSWERS_TRIPPED) or, for a settings difference, the whole module (TRIPPED).
      */
     public const SELF_EVERY = 50, STRIKES = 3, STRIKE_WINDOW = 86400;
     public const SELFCHECK = 'selfcheck', STRIKE_FILE = 'strikes', TRIPPED = 'tripped', ANSWERS_TRIPPED = 'answers-tripped';
@@ -101,7 +101,7 @@ final class Engine
     private bool $perUrl = true;      // per-URL parts only for URLs without a query string (a bounded set)
     /** this request is an admin page and admin pages are not switched off (var/cachepack/admin-off) */
     public static bool $adm = false;
-    /** database answers are remembered and served unless switched off (var/cachepack/answers-off) or tripped by the self-check */
+    /** query results are cached and served unless switched off (var/cachepack/answers-off) or tripped by the self-check */
     private bool $answers = false;
     private ?string $want = null;     // store code asked for by cookie or parameter, as it was at the start of the request
     private $gen = false;             // clean stamp read at start
@@ -321,7 +321,7 @@ final class Engine
                 return;
             }
             if ($n >= self::STRIKES) {
-                $what = $group === 'all' ? 'the module' : 'database answers';
+                $what = $group === 'all' ? 'the module' : 'the query cache';
                 file_put_contents($this->sw . ($group === 'all' ? self::TRIPPED : self::ANSWERS_TRIPPED),
                     gmdate('Y-m-d\TH:i:s\Z') . ' self-check: ' . $part . ' differed from the real data ' . $n . ' times in 24 hours' . "\n", LOCK_EX);
                 self::writeLog($this->logFile, 'self-check switched off ' . $what . ' after ' . $n . ' differences; see the mismatch lines above');
@@ -688,7 +688,7 @@ final class Engine
         return $real;
     }
 
-    // ------------------------------------------------------------------ P3 database answers
+    // ------------------------------------------------------------------ P3 query cache
 
     private const VOLATILE = '/\b(NOW|CURDATE|CURTIME|CURRENT_DATE|CURRENT_TIME|CURRENT_TIMESTAMP|CURRENT_USER|UNIX_TIMESTAMP|UTC_DATE|UTC_TIME|UTC_TIMESTAMP|SYSDATE|RAND|UUID|UUID_SHORT|LAST_INSERT_ID|FOUND_ROWS|ROW_COUNT|CONNECTION_ID|GET_LOCK|RELEASE_LOCK|IS_FREE_LOCK|IS_USED_LOCK|SLEEP|DATABASE|USER|NEXTVAL)\s*\(|@|\bFOR\s+UPDATE\b|\bLOCK\s+IN\s+SHARE\s+MODE\b|information_schema|performance_schema|SQL_CALC_FOUND_ROWS/i';
     private const DENY = '/^(quote|customer|sales_|persistent_|session|search_query|admin|authorization|oauth|integration|newsletter|wishlist|catalog_compare|report_|login_as_customer|captcha|paypal|braintree|vault|inventory_reservation|cataloginventory_stock_item|inventory_source_item|cron_schedule|queue|magento_operation|mview_|indexer_|setup_module|cache|password|jwt|security_|sequence_)/';
@@ -717,7 +717,7 @@ final class Engine
         return hash('xxh128', self::conn($a) . "\0" . $sql . "\0" . serialize($bind));
     }
 
-    /** set by the engine only while database answers are active in this request */
+    /** set by the engine only while the query cache is active in this request */
     public static bool $dbOn = false;
     /** per connection: the rest of the plugin chain and core query(); the database it talks to; whether a query hook is set */
     private static ?\WeakMap $real = null;
@@ -826,7 +826,7 @@ final class Engine
             self::$st['db_real']++;
             return null;
         }
-        // A page type the page cache does not hold (cart, checkout, account, cart data call) gets only settings answers:
+        // A page type the page cache does not hold (cart, checkout, account, cart data call) gets only cached results from settings tables:
         // shop data remembered on other pages has no signal that reaches such a page, so it is read from the database.
         if (!self::signalled($e[2]) || (!$this->typeHeld && !self::settingsOnly($e[2]))) {
             self::$st['db_real']++;

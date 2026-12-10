@@ -65,13 +65,13 @@ products, categories, attributes, content and stores. Carts, customers, orders, 
 currency rates and any extension's own tables are always read fresh. This part works from a fixed
 list of tables and rules, so it is the one part that can be wrong when an extension changes such a
 table without telling Magento. Two things stand against that: the self-check below, and its own
-switch (`cachepack:answers-off`).
+switch (`cachepack:query-cache-off`).
 
 **The self-check.** One request in fifty is answered the slow way on purpose: every remembered
 answer is read again from the real source and compared, and the visitor gets the real one. A
 difference is written to `var/log/cachepack.log` and everything remembered is dropped and learned
 again. Three differences within 24 hours switch the part off: the query cache, or the whole module
-when a setting differed. It stays off until a person runs `cachepack:answers-on` or `cachepack:on`.
+when a setting differed. It stays off until a person runs `cachepack:query-cache-on` or `cachepack:on`.
 `cachepack:status` shows it. The self-check does not make an old answer impossible. It limits how
 long one can live, and it tells you.
 
@@ -123,7 +123,7 @@ bin/magento cachepack:on
 
 Nothing changes after installation: the module is off until `cachepack:on`. On a fresh install that
 one command switches on everything: storefront, admin pages and the query cache. An earlier
-`cachepack:admin-off` or `cachepack:answers-off` stays in force. It works from the next
+`cachepack:admin-off` or `cachepack:query-cache-off` stays in force. It works from the next
 request.
 
 ## Commands
@@ -135,8 +135,10 @@ request.
 | `bin/magento cachepack:off` | switches it off and cleans everything the module remembered |
 | `bin/magento cachepack:admin-off` | stops touching admin pages (creates `var/cachepack/admin-off`) |
 | `bin/magento cachepack:admin-on` | speeds up admin pages again |
-| `bin/magento cachepack:answers-off` | switches the query cache off (creates `var/cachepack/answers-off`) |
-| `bin/magento cachepack:answers-on` | switches the query cache on again, also after the self-check switched it off |
+| `bin/magento cachepack:query-cache-off` | switches the query cache off (creates `var/cachepack/answers-off`) |
+| `bin/magento cachepack:query-cache-on` | switches the query cache on again, also after the self-check switched it off |
+
+Before 0.2.7 the last two were called `cachepack:answers-off` and `cachepack:answers-on`; the old names still work.
 
 Upgrading from 0.2.4 or older: a shop that had the module on now gets admin pages and database
 answers too. The old switch files `var/cachepack/admin` and `var/cachepack/answers` are no longer

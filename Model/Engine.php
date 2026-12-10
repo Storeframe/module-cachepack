@@ -49,6 +49,11 @@ final class Engine
     public const MAX_TAGS = 300, MAX_ROW_TAGS = 200, MAX_CLEAN_TAGS = 100;
     public const TTL = 3600;
     public const DROP_AFTER = 3, MAX_IDS = 400, SAMPLE = 16, MIN_OBS = 4, MAX_KEYS = 800;
+    /**
+     * Life of a path pointer (path -> page type): two days, so a page that a page cache kept for a day is found again
+     * when PHP builds it next. It names a page type only, no shop data; a wrong one is replaced by the next build.
+     */
+    public const PTR_LIFE = 172800;
     public const DIR = 'cachepack', ENABLED = 'enabled', VERIFY = 'verify', LOG = 'cachepack.log';
     /** admin pages and the query cache are on with the main switch; these files switch one of them off */
     public const ADMIN_OFF = 'admin-off', ANSWERS_OFF = 'answers-off';
@@ -91,6 +96,7 @@ final class Engine
     private array $db = [], $dbc = [], $dbg = [];
     private ?array $lg = null, $l3 = null, $l3c = null;
     private bool $capture = false;
+    private bool $urlOnly = false;    // capturing only to learn this URL's own answers: the type's proven ones are served
     private array $obs = [];
     private array $written = [];
     private bool $dbStop = false;
@@ -463,9 +469,14 @@ final class Engine
         // a pack that existed (learning record says so) but is gone was cleaned by a tag or expired: rebuild it now
         $gone = (($this->l3['_p'] ?? 0) && ($this->absent['p3'] ?? false)) || (($this->lg['_p'] ?? 0) && ($this->absent['p3g'] ?? false))
             || (($this->l3c['_p'] ?? 0) && $this->absent['p3c']);
-        $this->capture = $n < self::MIN_OBS || $nc < self::MIN_OBS || $gone || random_int(1, self::SAMPLE) === 1;
+        $sampled = random_int(1, self::SAMPLE) === 1;
+        $this->capture = $n < self::MIN_OBS || $nc < self::MIN_OBS || $gone || $sampled;
+        // a URL still learning its own answers, on a page type that has learned its own: the type's answers are served,
+        // everything else is read from the database and recorded as on any capture request
+        $this->urlOnly = $this->capture && $n >= self::MIN_OBS && $nc < self::MIN_OBS && !$gone && !$sampled;
         self::$st['rebuild'] = (int)$gone;
         self::$st['capture'] = (int)$this->capture;
+        self::$st['url_only'] = (int)$this->urlOnly;
         self::$st['verify'] = (int)$this->verify;
         self::$dbOn = $this->answers;
         // trip 3: P1 cache values
@@ -815,7 +826,7 @@ final class Engine
             }
             return null;
         }
-        if ($this->capture || $this->dbStop || $a->getTransactionLevel() > 0) {
+        if (($this->capture && !$this->urlOnly) || $this->dbStop || $a->getTransactionLevel() > 0) {
             return null;
         }
         $k = self::key($a, $sql, $bind);
@@ -828,7 +839,7 @@ final class Engine
             $e = $this->dbg[$k];
             $part = 'P3g';
         }
-        if ($e === null && isset($this->dbc[$k])) {
+        if ($e === null && !$this->urlOnly && isset($this->dbc[$k])) {
             $e = $this->dbc[$k];
             $part = 'P3c';
         }
@@ -1269,7 +1280,7 @@ final class Engine
             return;
         }
         if ($this->type !== $type) {
-            $this->put($this->id('PTR', $this->path), $type, [self::TAG], 'ptr');
+            $this->put($this->id('PTR', $this->path), $type, [self::TAG], 'ptr', self::PTR_LIFE);
             if ($this->type !== null) {
                 $this->list = null;
                 $this->cfg = null;

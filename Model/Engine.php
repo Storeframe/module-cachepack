@@ -81,7 +81,7 @@ final class Engine
     private array $raw = [], $map = [], $hit = [], $askedMissing = [], $missing = [];
     private ?array $list = null;
     // pack state
-    private string $scope = '';       // store hint: every pack id is inside it
+    private string $scope = '';       // store asked for + run code and type: every pack id is inside it
     private string $url = '';
     private string $path = '';
     private ?string $type = null;     // type read from the pointer at start
@@ -382,10 +382,11 @@ final class Engine
     }
 
     /**
-     * The store code a storefront request asks for, read in Magento's own order (`___store`, else the
-     * `store` cookie; an absent or empty value is skipped). Any other value, such as the array form
-     * Magento also resolves (`[_data][code]`), gives '?', which no store code equals: finish() then
-     * stores nothing for it.
+     * The store code a storefront request asks for: `___store`, else the `store` cookie, the order Magento
+     * reads them in. An absent or empty value is skipped (Magento serves the default store for an empty
+     * `___store`; the cookie then names another store, so nothing is stored). Any other value, such as
+     * the array form Magento also resolves (`[_data][code]`), gives '?', which no store code equals:
+     * finish() then stores nothing for it.
      */
     private static function wantedStore(): ?string
     {

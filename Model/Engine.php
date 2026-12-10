@@ -381,25 +381,34 @@ final class Engine
         return self::ID_PREFIX . $kind . '_' . hash('xxh128', $this->scope . "\0" . $key);
     }
 
-    /** every input Magento core uses to pick the store view of a storefront request */
-    private static function storeHint(): string
+    /**
+     * The store code a storefront request asks for, read in Magento's own order (`___store`, else the
+     * `store` cookie; an absent or empty value is skipped). Any other value, such as the array form
+     * Magento also resolves (`[_data][code]`), gives '?', which no store code equals: finish() then
+     * stores nothing for it.
+     */
+    private static function wantedStore(): ?string
     {
-        $c = $_COOKIE['store'] ?? '';
-        $g = $_GET['___store'] ?? '';
-        return (is_string($c) ? $c : '?') . '|' . (is_string($g) ? $g : '?') . '|'
-            . (string)($_SERVER['MAGE_RUN_CODE'] ?? '') . '|' . (string)($_SERVER['MAGE_RUN_TYPE'] ?? '');
+        foreach ([$_GET['___store'] ?? null, $_COOKIE['store'] ?? null] as $value) {
+            if ($value === null || $value === '') {
+                continue;
+            }
+            return is_string($value) ? $value : '?';
+        }
+        return null;
     }
 
     private function start(): void
     {
         $t = hrtime(true);
         register_shutdown_function([self::class, 'shutdown']);
-        // the admin is one scope: its store parameter picks what is edited, not which shop answers
-        $this->scope = self::$adm ? 'adm' : self::storeHint();
-        // kept now: Magento removes a store cookie it does not accept from $_COOKIE during the request
-        $c = $_COOKIE['store'] ?? '';
-        $g = $_GET['___store'] ?? '';
-        $this->want = self::$adm ? null : ((is_string($g) && $g !== '') ? $g : ((is_string($c) && $c !== '') ? $c : null));
+        // read now: Magento removes a store cookie it does not accept from $_COOKIE during the request
+        $this->want = self::$adm ? null : self::wantedStore();
+        // the scope holds only what finish() checks before it stores (the store asked for) and what the
+        // server sets, so a made-up value cannot open new packs; the admin is one scope: its store
+        // parameter picks what is edited, not which shop answers
+        $this->scope = self::$adm ? 'adm' : ($this->want ?? '') . '|'
+            . (string)($_SERVER['MAGE_RUN_CODE'] ?? '') . '|' . (string)($_SERVER['MAGE_RUN_TYPE'] ?? '');
         $sid = $_COOKIE[self::$adm ? 'admin' : 'PHPSESSID'] ?? '';
         // a visitor is a session; requests without a session cookie all count as ONE visitor ("anon")
         $this->visitor = (is_string($sid) && $sid !== '') ? substr(hash('xxh128', 'v' . $sid), 0, 12) : 'anon';

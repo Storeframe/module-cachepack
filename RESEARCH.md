@@ -458,6 +458,12 @@ without running it. That found bugs no test had triggered:
 | A failed clean left no trace while the module was passive | The error was caught and dropped | It is logged |
 | The package could be installed on Magento 2.4.8 | Version ranges one release too wide | Requires the 2.4.9 framework line |
 
+**Security review (0.2.8).** A review on 2026-12-10 found one more way to create packs without end:
+
+| Bug | Cause | Fix |
+|---|---|---|
+| A valid `___store` with a made-up `store` cookie opened a new set of packs per request (on a test shop, 10 such requests wrote 48 pack keys against 5 for 10 plain ones); Redis grows until it evicts, sessions too where they share it | The pack scope held the raw cookie, but the check before storing reads the cookie only when `___store` is absent | The scope is built from the one store code the check reads (`___store`, else the cookie), so every value a visitor sends in it is checked before anything is stored. A value that is not text (Magento also resolves an array form) counts as a store that does not exist, so nothing is stored for it either. Packs are learned once again after the update |
+
 ## Admin pages
 
 No admin page comes from a page cache, so PHP builds every one. A screen is recognised by its

@@ -36,7 +36,7 @@ stay, with the reason they were dropped.
 | | Before | After |
 |---|---|---|
 | A page that PHP builds | Hundreds of small reads from the cache, the full configuration, and 60 to 200 database queries, one after the other | One read of a learned "pack" at the start; the rest only for what is new or personal |
-| Server time of such a page | 165 to 510 ms | 17 to 38% less with everything on, on a shop with many extensions. On a shop with few: 6 to 15% from cache entries and settings, plus 0 to 4 points from database answers |
+| Server time of such a page | 165 to 510 ms | 17 to 38% less with everything on, on a Luma shop with many extensions. On a Hyva shop with few: 6 to 15% from cache entries and settings, plus 0 to 4 points from database answers |
 | Ideas tested one by one | Shared-memory cache, file cache, a long-running PHP, building less | None was big enough alone on a healthy shop |
 | What worked | | Asking the small repeated questions together, per kind of page: the page pack |
 | What it does not touch | | Pages the page cache already serves, the API, and form posts |
@@ -193,7 +193,7 @@ private-content calls (the small calls that fill in a signed-in customer's name 
 storefront pages that are not cached yet. Each had a written prediction and pass mark before it was
 tested.
 
-Unless noted, the numbers come from a shop with many extensions on Mage-OS 3.6, PHP 8.4 with
+Unless noted, the numbers come from a Luma shop with many extensions on Mage-OS 3.6, PHP 8.4 with
 PHP-FPM, Redis, OpenSearch and Varnish. Tests ran on a separate copy of the shop's code, checked to
 match the live shop within ±8%.
 
@@ -341,7 +341,7 @@ rounds, in milliseconds:
 | Checkout | 297 | 242 | 225 |
 | Account | 208 | 170 | 161 |
 
-On a shop with few extensions, cache entries and settings gave 6 to 15%, and database answers added
+On a Hyva shop with few extensions, cache entries and settings gave 6 to 15%, and database answers added
 0 to 4 percentage points.
 
 ## The rules that keep it correct
@@ -462,8 +462,8 @@ and the settings answers (attribute definitions, stores, countries) apply; no ot
 
 | Shop | Check mode | Speed |
 |---|---|---|
-| Mage-OS 4.1, few extensions | Ten screens, no difference | 2 to 20% faster: dashboard 221 to 177 ms, order grid data 184 to 150 ms, product edit 663 to 650 ms |
-| Many extensions | Nine screens, no difference | Dashboard 319 to 283 ms, product grid data 653 to 452 ms, settings page 257 to 184 ms, product edit 605 to 544 ms, the others 8 to 21% |
+| Mage-OS 4.1, Hyva, few extensions | Ten screens, no difference | 2 to 20% faster: dashboard 221 to 177 ms, order grid data 184 to 150 ms, product edit 663 to 650 ms |
+| Luma, many extensions | Nine screens, no difference | Dashboard 319 to 283 ms, product grid data 653 to 452 ms, settings page 257 to 184 ms, product edit 605 to 544 ms, the others 8 to 21% |
 
 A changed attribute label, attribute group name, store view name and a setting saved in the admin
 all showed at once with the module on, the same as off. An admin with a sales-only role got the

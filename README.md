@@ -57,7 +57,7 @@ on, and if anything goes wrong inside it, the page is built the normal way.
 
 ## What it brings
 
-Server time of a page that PHP builds, for a signed-in customer, measured on a shop with many
+Server time of a page that PHP builds, for a signed-in customer, measured on a Luma shop with many
 extensions in production mode (median of 15 interleaved rounds):
 
 | Page | Without | With, database answers off | With (default) |
@@ -73,7 +73,7 @@ extensions in production mode (median of 15 interleaved rounds):
 With everything on, the default, pages lost 17 to 38 percent of their server time. With database
 answers switched off it is 9 to 28 percent: answers add about 20 points on product pages, about
 10 on home, category and cart pages, and 4 to 6 on checkout and account. On search the run with
-everything on was slower, by less than the noise between two identical runs. On a shop with few extensions the two
+everything on was slower, by less than the noise between two identical runs. On a Hyva shop with few extensions the two
 generic parts gave 6 to 15 percent and database answers added 0 to 4 points.
 
 The gain depends on the page, the theme and the extensions. Pages that come from the page cache

@@ -51,7 +51,8 @@ final class Engine
     public const DROP_AFTER = 3, MAX_IDS = 400, SAMPLE = 16, MIN_OBS = 4, MAX_KEYS = 800;
     /**
      * Life of a path pointer (path -> page type): two days, so a page that a page cache kept for a day is found again
-     * when PHP builds it next. It names a page type only, no shop data; a wrong one is replaced by the next build.
+     * when PHP builds it next. It names a page type only, no shop data; a wrong one is replaced by the next build
+     * that answers 200 to a GET.
      */
     public const PTR_LIFE = 172800;
     public const DIR = 'cachepack', ENABLED = 'enabled', VERIFY = 'verify', LOG = 'cachepack.log';
@@ -473,7 +474,7 @@ final class Engine
         $this->capture = $n < self::MIN_OBS || $nc < self::MIN_OBS || $gone || $sampled;
         // a URL still learning its own answers, on a page type that has learned its own: the type's answers are served,
         // everything else is read from the database and recorded as on any capture request
-        $this->urlOnly = $this->capture && $n >= self::MIN_OBS && $nc < self::MIN_OBS && !$gone && !$sampled;
+        $this->urlOnly = $n >= self::MIN_OBS && $nc < self::MIN_OBS && !$gone && !$sampled;
         self::$st['rebuild'] = (int)$gone;
         self::$st['capture'] = (int)$this->capture;
         self::$st['url_only'] = (int)$this->urlOnly;
